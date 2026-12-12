@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import AdmZip from 'adm-zip'
 import { mediaDir, thumbDir, tmpDir } from './db'
 import { pageLocation } from './library'
@@ -32,6 +32,12 @@ function zipFor(path: string): AdmZip {
 
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.bmp': 'image/bmp', '.gif': 'image/gif', '.avif': 'image/avif' }
 
+// Page ids are reused after a volume is removed, so cached copies are named after the page's actual file, too.
+function cacheKey(pageId: number): string {
+  const loc = pageLocation(pageId)
+  return `${pageId}-${createHash('sha1').update(loc.archive ? `${loc.archive}\0${loc.entry}` : loc.path).digest('hex').slice(0, 12)}`
+}
+
 export async function pageBuffer(pageId: number): Promise<Buffer> {
   const loc = pageLocation(pageId)
   if (loc.archive) {
@@ -50,13 +56,13 @@ export async function pageFilePath(pageId: number): Promise<string> {
     if (!existsSync(loc.path)) throw new Error(`Image file not found: ${loc.path}. The folder may have been moved — use Relocate in the library.`)
     return loc.path
   }
-  const out = join(tmpDir, `page-${pageId}${extname(loc.entry)}`)
+  const out = join(tmpDir, `page-${cacheKey(pageId)}${extname(loc.entry)}`)
   if (!existsSync(out)) await writeFile(out, await pageBuffer(pageId))
   return out
 }
 
 async function thumbnail(pageId: number): Promise<string> {
-  const out = join(thumbDir, `${pageId}.jpg`)
+  const out = join(thumbDir, `${cacheKey(pageId)}.jpg`)
   if (existsSync(out)) return out
   const loc = pageLocation(pageId)
   // Windows shell thumbnailer is async and off the main JS thread; archives fall back to decode+resize.
@@ -78,7 +84,8 @@ export function registerProtocol(): void {
     try {
       const url = new URL(req.url)
       const id = decodeURIComponent(url.pathname.slice(1))
-      const headers = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'max-age=3600' }
+      // Page and thumbnail URLs are keyed by page id, which can be reused: always revalidate them. Media files have unique names.
+      const headers = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': url.host === 'media' ? 'max-age=3600' : 'no-cache' }
       if (url.host === 'page') {
         const loc = pageLocation(Number(id))
         if (loc.archive) {

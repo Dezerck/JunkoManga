@@ -58,7 +58,8 @@ function fingerprint(dir) {
 // --- app helpers ---
 let app, win
 async function launch() {
-  app = await electron.launch({ args: [ROOT], cwd: ROOT, env: { ...process.env, JUNKO_DATA_DIR: DATA, ELECTRON_RENDERER_URL: '' } })
+  // Own Electron profile, so a JunkoManga that is already open doesn't block this one (single-instance lock).
+  app = await electron.launch({ args: [ROOT, `--user-data-dir=${join(DATA, 'electron-profile')}`], cwd: ROOT, env: { ...process.env, JUNKO_DATA_DIR: DATA, ELECTRON_RENDERER_URL: '' } })
   win = await app.firstWindow()
   win.on('pageerror', (e) => pageErrors.push(e.message))
   win.on('console', (m) => m.type() === 'error' && pageErrors.push(m.text()))
