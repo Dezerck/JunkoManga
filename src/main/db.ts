@@ -67,7 +67,9 @@ const MIGRATIONS: string[] = [
     auto_confidence REAL, auto_version TEXT, manual TEXT CHECK (manual IN ('linked', 'unlinked')),
     swapped INTEGER NOT NULL DEFAULT 0, seam TEXT, updated_at INTEGER, PRIMARY KEY(first_page_id, second_page_id));
   CREATE INDEX ix_spreads_volume ON page_spreads(volume_id);
-  `
+  `,
+  // Readings the user corrected (character names and the like), applied wherever text is tokenized.
+  `CREATE TABLE custom_readings(surface TEXT PRIMARY KEY, reading TEXT NOT NULL);`
 ]
 
 function open(file: string): Database.Database {

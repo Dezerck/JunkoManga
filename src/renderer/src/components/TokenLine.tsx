@@ -5,6 +5,7 @@ import { cx, Ruby } from '../ui'
 import type { AnalyzedToken } from '../../../main/dict'
 
 const cache = new Map<string, AnalyzedToken[]>()
+export const clearAnalysisCache = (): void => cache.clear() // after a reading is corrected
 
 export function useAnalysis(text: string | null): { tokens: AnalyzedToken[] | null; error: string | null } {
   const [tokens, setTokens] = useState<AnalyzedToken[] | null>(text ? cache.get(text) ?? null : null)

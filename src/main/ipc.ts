@@ -19,6 +19,7 @@ import { saveCrop, saveSpreadCrop } from './images'
 import * as spreads from './spreads'
 import type { SpreadAction, SpreadSource } from '../shared/spread'
 import { dataDir, thumbDir, tmpDir } from './db'
+import { learnReadings } from './readings'
 import { modelFields, ensureModel } from './anki'
 import { defaultTemplates } from './anki/notes'
 import type { Rect, SetupStatus } from '../shared/types'
@@ -145,7 +146,7 @@ export const handlers = {
   'ocr.retryFailed': (volumeId: number) => ocr.retryFailed(Number(volumeId)),
   'ocr.startWorker': () => ocr.worker.start(),
   'ocr.restartWorker': () => (ocr.worker.stop(), ocr.worker.start()),
-  'ocr.updateText': (id: number, text: string | null) => ocr.updateRegionText(Number(id), text),
+  'ocr.updateText': (id: number, text: string | null) => ocr.updateRegionText(Number(id), text == null ? null : learnReadings(String(text))),
   'ocr.updateBox': (id: number, box: Rect) => ocr.updateRegionBox(Number(id), box),
   'ocr.delete': (id: number) => ocr.deleteRegion(Number(id)),
   'ocr.addRegion': (pageId: number, box: Rect, text?: string) => ocr.addManualRegion(Number(pageId), box, text),

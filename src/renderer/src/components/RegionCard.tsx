@@ -57,6 +57,7 @@ export function RegionCard({ region, layoutKey, onAction, onSaveText, editing, s
       {editing ? (
         <div className="space-y-2">
           <Textarea className="jp text-base" rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus aria-label="Corrected transcription" />
+          <div className="text-[11px] text-muted">Wrong furigana? Add the reading in brackets, e.g. <span className="jp">潔[いさぎ]</span>. It's remembered everywhere.</div>
           <div className="flex justify-between gap-2">
             {region.correctedText != null && (
               <Button size="sm" variant="ghost" onClick={() => onSaveText('')}>

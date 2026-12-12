@@ -34,3 +34,17 @@ describe('furigana', () => {
     expect(furigana('ギャンブル', 'ギャンブル')).toEqual([{ text: 'ギャンブル' }])
   })
 })
+
+describe('readings the user taught', () => {
+  it('overrides a name and joins the tokens it spans', async () => {
+    const { applyReadings } = await import('../src/main/dict/tokenize')
+    const text = '潔世一…!?'
+    const toks = applyReadings(await tokenize(text), text, new Map([['潔', 'いさぎ'], ['世一', 'よいち']]))
+    const w = toks.filter((t) => t.isWord)
+    expect(w.map((t) => [t.surface, t.reading])).toEqual([['潔', 'いさぎ'], ['世一', 'よいち']])
+    expect(w[0].furigana).toEqual([{ text: '潔', ruby: 'いさぎ' }])
+    expect(toks.map((t) => t.surface).join('')).toBe(text)
+    // A longer word that merely starts with the name is left alone.
+    expect((applyReadings(await tokenize('潔い'), '潔い', new Map([['潔', 'いさぎ']])))[0].surface).toBe('潔い')
+  })
+})

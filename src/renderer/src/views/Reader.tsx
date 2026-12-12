@@ -9,6 +9,7 @@ import { attempt, onAction, regionText, useStore } from '../store'
 import { Badge, Button, cx, IconButton, Input, Select } from '../ui'
 import { PageView, type RegionAction } from '../components/PageView'
 import { RegionCard } from '../components/RegionCard'
+import { clearAnalysisCache } from '../components/TokenLine'
 import { detectSpreads } from '../spreads'
 import {
   buildUnits, isLandscape, resolveSpreads, spreadLayout, type LayoutPart, type SeamAdjust, type SpreadAction, type SpreadLink, type SpreadRow, type Unit
@@ -630,6 +631,7 @@ export function Reader() {
           onSaveText={async (t) => {
             const r = await attempt(() => api('ocr.updateText', region.id, t || null), 'Transcription saved')
             if (r) {
+              clearAnalysisCache()
               setEditing(false)
               selectRegion(r)
               void loadRegions(r.pageId)

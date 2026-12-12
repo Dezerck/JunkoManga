@@ -163,7 +163,32 @@ export function groupTokens(raw: KToken[], hasKey: (s: string) => boolean = () =
   return out
 }
 
+let readingOverrides: () => Map<string, string> = () => new Map()
+export const setReadingOverrides = (f: () => Map<string, string>): void => void (readingOverrides = f)
+
+/** Gives words the user taught a reading for that reading, joining the tokens they span (世 + 一 → 世一 よいち). */
+export function applyReadings(toks: Token[], text: string, readings: Map<string, string>): Token[] {
+  if (!readings.size) return toks
+  const out: Token[] = []
+  for (let i = 0; i < toks.length; i++) {
+    let best: { j: number; surface: string; reading: string } | null = null
+    for (const [surface, reading] of readings) {
+      if (!text.startsWith(surface, toks[i].start) || (best && best.surface.length >= surface.length)) continue
+      const j = toks.findIndex((t, k) => k >= i && t.end === toks[i].start + surface.length)
+      if (j >= 0) best = { j, surface, reading }
+    }
+    if (!best) {
+      out.push(toks[i])
+      continue
+    }
+    const { j, surface, reading } = best
+    out.push({ ...toks[i], surface, base: surface, reading, pos: '名詞', posDetail: '固有名詞', conjugation: [], isWord: true, furigana: furigana(surface, reading), end: toks[j].end })
+    i = j
+  }
+  return out
+}
+
 export async function tokenize(text: string, hasKey?: (s: string) => boolean): Promise<Token[]> {
   const t = await tokenizer()
-  return groupTokens(t.tokenize(text) as unknown as KToken[], hasKey)
+  return applyReadings(groupTokens(t.tokenize(text) as unknown as KToken[], hasKey), text, readingOverrides())
 }
