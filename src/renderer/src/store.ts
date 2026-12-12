@@ -42,6 +42,7 @@ interface State {
   go: (view: View) => void
   openReader: (volumeId: number, pageIdx?: number | null, highlightRegionId?: number) => void
   selectRegion: (r: OcrRegion | null) => void
+  joinRegion: (r: OcrRegion) => void
   lookUp: (text: string, base?: string | null) => void
   toast: (kind: Toast['kind'], text: string) => void
   refreshSaved: () => Promise<void>
@@ -79,6 +80,11 @@ export const useStore = create<State>((set, get) => ({
   },
   go: (view) => set({ view, focusMode: false }),
   openReader: (volumeId, pageIdx = null, highlightRegionId) => set({ view: 'reader', reader: { volumeId, pageIdx, highlightRegionId }, region: null }),
+  joinRegion: (r) => {
+    const cur = get().region
+    const parts = cur?.parts ?? (cur ? [cur] : [])
+    get().selectRegion(joinParts(parts.some((p) => p.id === r.id) ? parts.filter((p) => p.id !== r.id) : [...parts, r]))
+  },
   selectRegion: (region) => set({ region, ...(region ? { rightTab: get().rightTab === 'dict' ? 'analysis' : get().rightTab } : {}) }),
   lookUp: (text, base = null) => set({ lookup: { text, base, nonce: Date.now() }, rightTab: 'dict', rightOpen: true }),
   toast: (kind, text) => {
@@ -110,6 +116,16 @@ export function onAction(cb: (a: ShortcutAction) => void): () => void {
 }
 
 export const regionText = (r: OcrRegion): string => r.correctedText ?? r.text
+
+/** Several bubbles read as one line, in the order they were clicked. The box covers the ones on the first bubble's page. */
+export function joinParts(parts: OcrRegion[]): OcrRegion | null {
+  if (parts.length < 2) return parts[0] ?? null
+  const first = parts[0]
+  const here = parts.filter((p) => p.pageId === first.pageId)
+  const x = Math.min(...here.map((p) => p.x)), y = Math.min(...here.map((p) => p.y))
+  const w = Math.max(...here.map((p) => p.x + p.w)) - x, h = Math.max(...here.map((p) => p.y + p.h)) - y
+  return { ...first, x, y, w, h, lines: parts.flatMap((p) => p.lines), text: parts.map(regionText).join('　'), correctedText: null, parts }
+}
 
 /** Opens the reader at a saved item's source page and highlights its region. */
 export async function openSource(pageId: number | null, regionId: number | null): Promise<void> {

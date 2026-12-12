@@ -47,7 +47,7 @@ export function RegionCard({ region, layoutKey, onAction, onSaveText, editing, s
     >
       <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
         <span>
-          {region.vertical ? 'Vertical' : 'Horizontal'} · {region.manual ? 'manual region' : 'detected'}
+          {region.parts ? `${region.parts.length} bubbles joined · Shift-click to add or remove` : `${region.vertical ? 'Vertical' : 'Horizontal'} · ${region.manual ? 'manual region' : 'detected'}`}
           {region.correctedText != null && ' · corrected'}
         </span>
         <IconButton label="Close (Esc)" className="h-6 w-6" onClick={() => useStore.getState().selectRegion(null)}>
@@ -88,12 +88,16 @@ export function RegionCard({ region, layoutKey, onAction, onSaveText, editing, s
             <IconButton label="Copy text" className="h-7 w-7" onClick={() => onAction('copy', region)}>
               <Copy size={13} />
             </IconButton>
-            <IconButton label="Edit OCR text" className="h-7 w-7" onClick={() => setEditing(true)}>
-              <Pencil size={13} />
-            </IconButton>
-            <IconButton label="Re-run OCR on this bubble" className="h-7 w-7" onClick={() => onAction('reprocess', region)}>
-              <RefreshCw size={13} />
-            </IconButton>
+            {!region.parts && (
+              <>
+                <IconButton label="Edit OCR text" className="h-7 w-7" onClick={() => setEditing(true)}>
+                  <Pencil size={13} />
+                </IconButton>
+                <IconButton label="Re-run OCR on this bubble" className="h-7 w-7" onClick={() => onAction('reprocess', region)}>
+                  <RefreshCw size={13} />
+                </IconButton>
+              </>
+            )}
             <IconButton label="Capture context image (C)" className="h-7 w-7" onClick={() => onAction('capture', region)}>
               <Crop size={13} />
             </IconButton>

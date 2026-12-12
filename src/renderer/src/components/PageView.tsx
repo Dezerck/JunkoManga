@@ -33,7 +33,8 @@ const MENU: [RegionAction, string][] = [
 
 /** One manga page with its invisible OCR text layer. Region coords are normalized, so they stay aligned at any zoom. */
 export function PageView({ page, width, height, regions, showOverlay, drawing, flashId, onSelect, onAction, onDraw, lazy }: Props) {
-  const selectedId = useStore((s) => s.region?.id)
+  const selected = useStore((s) => s.region)
+  const isSelected = (id: number): boolean => !!selected && (selected.parts ?? [selected]).some((p) => p.id === id)
   const savedForms = useStore((s) => s.savedForms)
   const highlightSaved = useStore((s) => s.settings.highlightSavedWords)
   const ref = useRef<HTMLDivElement>(null)
@@ -76,12 +77,13 @@ export function PageView({ page, width, height, regions, showOverlay, drawing, f
                 role="button"
                 tabIndex={0}
                 aria-label={`Text: ${regionText(r)}`}
-                className={cx('region', selectedId === r.id && 'selected', flashId === r.id && 'flash', hasSaved(r) && 'saved-word')}
+                className={cx('region', isSelected(r.id) && 'selected', flashId === r.id && 'flash', hasSaved(r) && 'saved-word')}
                 style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation()
-                  onSelect(r)
+                  if (e.shiftKey) useStore.getState().joinRegion(r)
+                  else onSelect(r)
                 }}
                 onKeyDown={(e) => e.key === 'Enter' && onSelect(r)}
               />

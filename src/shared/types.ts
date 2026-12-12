@@ -62,6 +62,7 @@ export interface OcrRegion {
   confidence: number | null
   model: string
   manual: boolean
+  parts?: OcrRegion[] // renderer only: bubbles Shift-clicked together, in click order; the region then reads as one line
 }
 
 export interface Rect {

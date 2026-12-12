@@ -251,6 +251,8 @@ export function Reader() {
     async (a: RegionAction | 'word', r: OcrRegion) => {
       const text = regionText(r)
       const s = useStore.getState()
+      // A joined selection isn't one bubble: editing, re-OCR or deleting it would hit only the first part.
+      if (r.parts && (a === 'edit' || a === 'reprocess' || a === 'delete')) return toast('info', 'Click a single bubble to edit, re-run OCR or delete it.')
       switch (a) {
         case 'lookup':
           s.lookUp(text)
