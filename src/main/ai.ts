@@ -25,11 +25,18 @@ const SCHEMA = {
   additionalProperties: false
 }
 
-function parseLoose(text: string): Omit<AiExplanation, 'model'> {
+// Small local models sometimes return a field as a list or an object instead of text.
+const asText = (v: unknown): string =>
+  v == null ? '' : typeof v === 'string' ? v
+    : Array.isArray(v) ? v.map(asText).filter(Boolean).join('\n')
+    : typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${k}: ${asText(x)}`).join('\n')
+    : String(v)
+
+export function parseLoose(text: string): Omit<AiExplanation, 'model'> {
   const m = text.match(/\{[\s\S]*\}/)
   if (!m) throw new Error('The AI response did not contain JSON.')
   const j = JSON.parse(m[0])
-  return { natural: String(j.natural ?? ''), literal: String(j.literal ?? ''), grammar: String(j.grammar ?? '') }
+  return { natural: asText(j.natural), literal: asText(j.literal), grammar: asText(j.grammar) }
 }
 
 export async function availableModels(): Promise<string[]> {
@@ -75,22 +82,32 @@ export async function explain(sentence: string, context: string[] = []): Promise
   // OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp server, OpenRouter, ...)
   if (!s.aiModel.trim()) throw new Error('Choose a model in Settings → AI translation. Use “List server models” to see what is available.')
   const key = getSecret('aiKey')
-  const res = await fetch(`${s.aiBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-    body: JSON.stringify({
-      model: s.aiModel,
-      messages: [
-        { role: 'system', content: `${SYSTEM}\nReply with only a JSON object with string keys "natural", "literal", "grammar".` },
-        { role: 'user', content: user }
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.2
-    }),
-    signal: AbortSignal.timeout(120000)
-  }).catch(() => {
-    throw new Error(`Could not reach the AI endpoint at ${s.aiBaseUrl}. Is the local model server running?`)
-  })
+  const base = s.aiBaseUrl.trim().replace(/\/+$/, '')
+  const messages = [
+    { role: 'system', content: `${SYSTEM}\nReply with only a JSON object with string keys "natural", "literal", "grammar".` },
+    { role: 'user', content: user }
+  ]
+  // shortcut: Ollama is recognised by its default port 11434; on another port it gets the generic (slower) request.
+  const ollama = /:11434(\/v1)?$/.test(base)
+  const post = (think: boolean): Promise<Response> =>
+    fetch(ollama ? `${base.replace(/\/v1$/, '')}/api/chat` : `${base}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+      body: JSON.stringify(
+        ollama
+          ? // A small context keeps the whole model on the GPU (the model's own maximum can be 10× larger and spill to the CPU);
+            // thinking off, because a reasoning model can spend the whole reply thinking and return an empty answer.
+            { model: s.aiModel, messages, stream: false, format: 'json', keep_alive: '30m', ...(think ? {} : { think: false }), options: { num_ctx: 4096, temperature: 0.2 } }
+          : { model: s.aiModel, messages, response_format: { type: 'json_object' }, temperature: 0.2 }
+      ),
+      signal: AbortSignal.timeout(180000)
+    }).catch((e: Error) => {
+      if (e.name === 'TimeoutError') throw new Error('The model took longer than 3 minutes to answer. It may be too large for your GPU — try a smaller model or close other GPU-heavy apps.')
+      throw new Error(`Could not reach the AI endpoint at ${s.aiBaseUrl}. Is the local model server running?`)
+    })
+  let res = await post(false)
+  // Models without a thinking mode reject `think: false`; ask again without it.
+  if (ollama && res.status === 400 && /thinking/i.test(await res.clone().text())) res = await post(true)
   if (!res.ok) {
     const body = await res.text()
     if (res.status === 404 && /model.{0,200}(not found|does not exist)|model_not_found/is.test(body)) {
@@ -98,6 +115,8 @@ export async function explain(sentence: string, context: string[] = []): Promise
     }
     throw new Error(`AI endpoint returned HTTP ${res.status}: ${body.slice(0, 200)}`)
   }
-  const json = (await res.json()) as { choices?: { message?: { content?: string } }[]; model?: string }
-  return { ...parseLoose(json.choices?.[0]?.message?.content ?? ''), model: json.model ?? s.aiModel }
+  const json = (await res.json()) as { message?: { content?: string }; choices?: { message?: { content?: string } }[]; model?: string }
+  const content = json.message?.content ?? json.choices?.[0]?.message?.content ?? ''
+  if (!content.trim()) throw new Error('The model returned an empty answer. Try again, or choose a different model.')
+  return { ...parseLoose(content), model: json.model ?? s.aiModel }
 }
