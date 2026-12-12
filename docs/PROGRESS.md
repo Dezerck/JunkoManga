@@ -164,6 +164,8 @@ Upgrade check: a copy of a database written by the previous build (schema v1: 1 
 
 ## Packaging (acceptance item 20)
 
+### Original 1.0.0 build
+
 `npm run dist` → `dist/JunkoManga-Setup-1.0.0.exe` (NSIS, per-user, 167 MB) and `dist/JunkoManga-Portable-1.0.0.exe` (151 MB). The portable exe was launched: its window "JunkoManga" opened from its temp extraction, then it was closed. **Not code-signed** (no certificate configured; electron-builder skipped signing).
 
 `npm run verify:packaged` (scripts/verify-packaged.mjs), 10/10 passed on both `dist/win-unpacked` and a silent install of the NSIS installer (`/S /D=…`, then uninstalled with `Uninstall JunkoManga.exe /S`). It covers:
@@ -174,3 +176,17 @@ Upgrade check: a copy of a database written by the previous build (schema v1: 1 
 - tokenizer and deinflection;
 - OCR of a real page on CUDA through the packaged worker (8 regions);
 - no renderer errors.
+
+### Spread and navigation build (`e1e279e`, 2026-12-11)
+
+The first packaged smoke run passed its four resource checks and exited during Electron startup. The verifier now gives each run its own Chromium profile and JunkoManga database. This keeps the single-instance lock independent of an open reader. Successful runs remove their temporary data.
+
+| Release check | Observed result |
+|---|---|
+| Unpacked Windows app | Opened first-run setup in a fresh profile. Downloaded and imported JMdict and KANJIDIC2, version `3.6.2+20261208010459`. |
+| Reader and OCR | Imported a copy of `00012.jpeg` from volume 41 and opened it through the library. The packaged worker recognized eight text regions using the existing OCR environment. |
+| Tokenization and offline dictionary | Selected the recognized text 知らなければ. The reader showed the dictionary form 知る, identified the negative conditional, and displayed the gloss “to know.” |
+| Portable executable | Launched the portable wrapper with a second fresh profile. Its first-run window opened while the unpacked reader was still running. |
+| Installer and portable payloads | Extracted the embedded application archive from each executable. All 166 relative paths and SHA-256 digests in each matched `dist/win-unpacked`. |
+
+Type-check and all 31 unit tests passed again. The desktop checks above exercised the rebuilt app directly. The Playwright run from the restricted shell exited before Electron's debugger started, including with an isolated profile. The 10/10 automated result and silent install/uninstall above apply to the original build.

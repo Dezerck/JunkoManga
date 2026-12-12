@@ -2,16 +2,17 @@
 // Checks the things that only break after packaging: asar paths (kuromoji dict, dictionary worker),
 // bundled resources (uv.exe, python worker, licenses) and OCR through the packaged worker script.
 import { _electron as electron } from 'playwright'
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const exe = resolve(process.argv[2] ?? join(ROOT, 'dist', 'win-unpacked', 'JunkoManga.exe'))
-const DATA = join(ROOT, '.junko-dev', 'pkg-data')
+const runsDir = join(ROOT, '.junko-dev')
+mkdirSync(runsDir, { recursive: true })
+const DATA = mkdtempSync(join(runsDir, 'pkg-data-'))
+console.log('Smoke test profile:', DATA)
 const MANGA = process.env.JUNKO_E2E_MANGA ?? 'D:/Anime/Usogui v41-49b/Usogui v41-49b'
 const OCR_ENV = process.env.JUNKO_E2E_OCR_ENV ?? join(ROOT, '.junko-dev', 'ocr-env')
-rmSync(DATA, { recursive: true, force: true })
-mkdirSync(DATA, { recursive: true })
 
 let failed = 0
 const check = (name, ok, detail = '') => (console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`), ok || failed++)
@@ -22,13 +23,19 @@ check('bundled OCR worker script', existsSync(join(res, 'python', 'ocr_worker.py
 check('license notices', ['NOTICE.md', 'THIRD_PARTY_LICENSES.txt'].every((f) => existsSync(join(res, 'licenses', f))) && existsSync(join(dirname(exe), 'LICENSES.chromium.html')))
 check('kuromoji dictionary unpacked from asar', existsSync(join(res, 'app.asar.unpacked', 'node_modules', 'kuromoji', 'dict', 'base.dat.gz')))
 
-const app = await electron.launch({ executablePath: exe, env: { ...process.env, JUNKO_DATA_DIR: DATA } })
-const win = await app.firstWindow()
-const errors = []
-win.on('pageerror', (e) => errors.push(e.message))
-await win.waitForFunction(() => !!window.junko)
-const call = (m, ...a) => win.evaluate(([m, x]) => window.junko.invoke(m, ...x), [m, a])
+// Electron's single-instance lock is scoped to its user-data directory.
+const app = await electron.launch({
+  executablePath: exe,
+  args: [`--user-data-dir=${join(DATA, 'electron-profile')}`],
+  env: { ...process.env, JUNKO_DATA_DIR: DATA }
+})
 try {
+  const win = await app.firstWindow()
+  const errors = []
+  win.on('pageerror', (e) => errors.push(e.message))
+  await win.waitForFunction(() => !!window.junko)
+  const call = (m, ...a) => win.evaluate(([m, x]) => window.junko.invoke(m, ...x), [m, a])
+  await win.getByRole('heading', { name: 'Welcome to JunkoManga' }).waitFor()
   check('packaged app starts and shows setup', await win.getByText('Welcome to JunkoManga').isVisible())
   await win.getByRole('button', { name: 'Skip for now' }).click()
 
@@ -60,4 +67,5 @@ try {
 } finally {
   await app.close()
 }
+if (!failed) rmSync(DATA, { recursive: true, force: true, maxRetries: 5 })
 process.exit(failed ? 1 : 0)
