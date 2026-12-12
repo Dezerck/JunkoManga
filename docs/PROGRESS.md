@@ -129,7 +129,7 @@ The Anki test used the deck "JunkoManga Test" and deleted its notes afterwards. 
 
 ## Packaging (acceptance item 20)
 
-`npm run dist` → `dist/JunkoManga-Setup-1.0.0.exe` (NSIS, per-user, 167 MB) and `dist/JunkoManga-Portable-1.0.0.exe`. **Not code-signed** (no certificate configured; electron-builder skipped signing).
+`npm run dist` → `dist/JunkoManga-Setup-1.0.0.exe` (NSIS, per-user, 167 MB) and `dist/JunkoManga-Portable-1.0.0.exe` (151 MB). The portable exe was launched: its window "JunkoManga" opened from its temp extraction, then it was closed. **Not code-signed** (no certificate configured; electron-builder skipped signing).
 
 `npm run verify:packaged` (scripts/verify-packaged.mjs), 10/10 passed on both `dist/win-unpacked` and a silent install of the NSIS installer (`/S /D=…`, then uninstalled with `Uninstall JunkoManga.exe /S`). It covers:
 - bundled `uv.exe`, the OCR worker script and the license files;
