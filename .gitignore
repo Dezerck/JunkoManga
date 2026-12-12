@@ -1,0 +1,6 @@
+node_modules/
+out/
+dist/
+.junko-dev/
+*.log
+resources/bin/

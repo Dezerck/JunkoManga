@@ -1,0 +1,186 @@
+import { BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { rmSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import * as lib from './library'
+import * as ocr from './ocr'
+import * as vocab from './vocab'
+import * as anki from './anki'
+import * as stats from './stats'
+import { installOcr, ocrInstalled, envPath } from './ocr/local'
+import { installDictionary, dictStatus, kanjiInfo } from './dict/jmdict'
+import { lookup, analyze, offlineSearch } from './dict'
+import { jishoSearch } from './dict/jisho'
+import { explain } from './ai'
+import { createBackup, restoreBackup } from './backup'
+import { getSettings, setSettings, setSecret, hasSecret } from './settings'
+import { saveCrop } from './images'
+import { dataDir, thumbDir, tmpDir } from './db'
+import { modelFields, ensureModel } from './anki'
+import { defaultTemplates } from './anki/notes'
+import type { Rect, SetupStatus } from '../shared/types'
+import type { Settings } from '../shared/settings'
+
+const win = (): BrowserWindow | undefined => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+
+function dirSize(dir: string): number {
+  let n = 0
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) n += e.isDirectory() ? dirSize(join(dir, e.name)) : statSync(join(dir, e.name)).size
+  } catch {
+    /* missing dir */
+  }
+  return n
+}
+
+let savedFormCache: Set<string> | null = null
+const savedSet = (): Set<string> => (savedFormCache ??= new Set(vocab.savedForms()))
+const invalidateSaved = <T>(v: T): T => ((savedFormCache = null), v)
+
+// Every function the renderer may call. Arguments are plain JSON from our own UI; ids are coerced to numbers.
+export const handlers = {
+  // dialogs & shell
+  'dialog.openFolder': async (title = 'Choose a folder') => (await dialog.showOpenDialog(win()!, { title, properties: ['openDirectory'] })).filePaths[0] ?? null,
+  'dialog.openFile': async (filters: Electron.FileFilter[] = []) => (await dialog.showOpenDialog(win()!, { properties: ['openFile'], filters })).filePaths[0] ?? null,
+  'dialog.saveFile': async (defaultPath: string, filters: Electron.FileFilter[] = []) => (await dialog.showSaveDialog(win()!, { defaultPath, filters })).filePath ?? null,
+  'shell.openExternal': (url: string) => {
+    if (!/^https:\/\/(jisho\.org|ankiweb\.net|github\.com|foosoft\.net)\//.test(url)) throw new Error('Blocked URL')
+    return shell.openExternal(url)
+  },
+  'shell.showItem': (path: string) => shell.showItemInFolder(path),
+  'clipboard.write': (text: string) => clipboard.writeText(String(text)),
+  'window.fullscreen': (on?: boolean) => {
+    const w = win()
+    if (!w) return false
+    w.setFullScreen(on ?? !w.isFullScreen())
+    return w.isFullScreen()
+  },
+  'window.titleBar': (color: string, symbolColor: string) => win()?.setTitleBarOverlay?.({ color, symbolColor }),
+
+  // settings
+  'settings.get': () => getSettings(),
+  'settings.set': (patch: Partial<Settings>) => setSettings(patch),
+  'settings.setSecret': (name: 'aiKey' | 'ocrHttpAuth', value: string) => setSecret(name, value),
+  'settings.hasSecret': (name: string) => hasSecret(name),
+  'settings.paths': () => ({ dataDir, ocrEnv: envPath(), cacheBytes: dirSize(join(dataDir, 'cache')) }),
+  'settings.clearCache': () => {
+    for (const d of [thumbDir, tmpDir]) for (const f of readdirSync(d)) rmSync(join(d, f), { recursive: true, force: true })
+  },
+  'settings.defaultTemplates': (placement: 'front' | 'back' | 'both') => defaultTemplates(placement),
+  'setup.status': (): SetupStatus => {
+    const d = dictStatus()
+    return { ocrInstalled: ocrInstalled(), ocrEnvPath: envPath(), dictInstalled: d.installed, dictVersion: d.version, kanjiInstalled: d.kanji }
+  },
+  'setup.installOcr': (device: 'gpu' | 'cpu') => installOcr(device, ocr.worker),
+  'setup.installDictionary': () => installDictionary(),
+
+  // library
+  'library.scan': (path: string) => lib.scan(path),
+  'library.commit': (choices: lib.ImportChoice[]) => lib.commitImport(choices),
+  'library.series': () => lib.listSeries(),
+  'library.volumes': (seriesId: number) => lib.listVolumes(Number(seriesId)),
+  'library.volume': (id: number) => lib.getVolume(Number(id)),
+  'library.pages': (volumeId: number) => lib.listPages(Number(volumeId)),
+  'library.continue': () => lib.continueReading(),
+  'library.locate': (pageId: number) => {
+    const l = lib.pageLocation(Number(pageId))
+    return { volumeId: l.volumeId, idx: l.idx }
+  },
+  'library.progress': (volumeId: number, idx: number, pageId: number | null) => lib.saveProgress(Number(volumeId), Number(idx), pageId),
+  'library.updateSeries': (id: number, patch: { title?: string; author?: string | null; favorite?: boolean }) => lib.updateSeries(Number(id), patch),
+  'library.setSeriesCover': (id: number, path: string | null) => lib.setSeriesCover(Number(id), path),
+  'library.updateVolume': (id: number, patch: { title?: string; number?: number | null; seriesId?: number; coverPageId?: number }) => lib.updateVolume(Number(id), patch),
+  'library.removeVolume': (id: number) => lib.removeVolume(Number(id)),
+  'library.removeSeries': (id: number) => lib.removeSeries(Number(id)),
+  'library.relocateVolume': (id: number, path: string) => lib.relocateVolume(Number(id), path),
+  'library.relocateMissing': (root: string) => lib.relocateMissing(root),
+  'library.collections': () => lib.listCollections(),
+  'library.createCollection': (name: string) => lib.createCollection(name),
+  'library.deleteCollection': (id: number) => lib.deleteCollection(Number(id)),
+  'library.setCollectionMember': (cid: number, sid: number, member: boolean) => lib.setCollectionMember(Number(cid), Number(sid), !!member),
+  'bookmarks.list': (volumeId?: number) => lib.listBookmarks(volumeId ? Number(volumeId) : undefined),
+  'bookmarks.add': (pageId: number, note?: string) => lib.addBookmark(Number(pageId), note),
+  'bookmarks.remove': (id: number) => lib.removeBookmark(Number(id)),
+
+  // OCR
+  'ocr.regions': (pageId: number) => ocr.getRegions(Number(pageId)),
+  'ocr.enqueue': (pageIds: number[], priority: 'now' | 'prefetch' | 'batch', force = false) => ocr.enqueue(pageIds.map(Number), priority, force),
+  'ocr.volume': (volumeId: number, force = false) => ocr.enqueueVolume(Number(volumeId), force),
+  'ocr.series': (seriesId: number) => ocr.enqueueSeries(Number(seriesId)),
+  'ocr.state': () => ocr.queueState(),
+  'ocr.pause': () => ocr.pause(),
+  'ocr.resume': () => ocr.resume(),
+  'ocr.cancel': () => ocr.cancel(),
+  'ocr.retryFailed': (volumeId: number) => ocr.retryFailed(Number(volumeId)),
+  'ocr.startWorker': () => ocr.worker.start(),
+  'ocr.restartWorker': () => (ocr.worker.stop(), ocr.worker.start()),
+  'ocr.updateText': (id: number, text: string | null) => ocr.updateRegionText(Number(id), text),
+  'ocr.updateBox': (id: number, box: Rect) => ocr.updateRegionBox(Number(id), box),
+  'ocr.delete': (id: number) => ocr.deleteRegion(Number(id)),
+  'ocr.addRegion': (pageId: number, box: Rect, text?: string) => ocr.addManualRegion(Number(pageId), box, text),
+  'ocr.reprocessRegion': (id: number) => ocr.reprocessRegion(Number(id)),
+  'ocr.reprocessPage': (pageId: number) => ocr.reprocessPage(Number(pageId)),
+  'ocr.consent': (url: string) => setSettings({ ocrHttp: { ...getSettings().ocrHttp, consentedUrl: url } }),
+
+  // dictionary
+  'dict.lookup': (q: string, base: string | null = null, mode: 'auto' | 'jisho' | 'offline' = 'auto') => lookup(String(q).slice(0, 200), base, mode),
+  'dict.search': (q: string) => offlineSearch(String(q).slice(0, 200)),
+  'dict.jisho': (q: string) => jishoSearch(String(q).slice(0, 200)),
+  'dict.kanji': (text: string) => kanjiInfo(String(text)),
+  'dict.analyze': (text: string) => analyze(String(text).slice(0, 2000), (b) => savedSet().has(b)),
+  'dict.savedForms': () => [...savedSet()],
+  'ai.explain': (sentence: string, context: string[] = []) => explain(String(sentence), context.map(String)),
+
+  // vocabulary & sentences
+  'vocab.books': () => vocab.listBooks(),
+  'vocab.createBook': (name: string) => vocab.createBook(name),
+  'vocab.renameBook': (id: number, name: string) => vocab.renameBook(Number(id), name),
+  'vocab.deleteBook': (id: number) => vocab.deleteBook(Number(id)),
+  'vocab.list': (q: vocab.VocabQuery) => vocab.listVocab(q),
+  'vocab.get': (id: number) => vocab.getVocab(Number(id)),
+  'vocab.findDuplicate': (dictForm: string, reading: string) => vocab.findDuplicateVocab(dictForm, reading),
+  'vocab.add': (v: vocab.VocabInput) => invalidateSaved(vocab.addVocab(v)),
+  'vocab.update': (id: number, patch: Partial<vocab.VocabInput>) => invalidateSaved(vocab.updateVocab(Number(id), patch)),
+  'vocab.delete': (ids: number[]) => invalidateSaved(vocab.deleteVocab(ids.map(Number))),
+  'vocab.setMembership': (ids: number[], bookId: number, member: boolean) => vocab.setMembership(ids.map(Number), Number(bookId), !!member),
+  'vocab.setStatus': (ids: number[], status: 'new' | 'learning' | 'familiar' | 'mastered') => vocab.setStatus(ids.map(Number), status),
+  'vocab.export': (ids: number[], file: string, format: 'csv' | 'json') => vocab.exportVocab(ids.map(Number), file, format),
+  'sentences.list': (q: { search?: string; tag?: string; series?: string }) => vocab.listSentences(q),
+  'sentences.get': (id: number) => vocab.getSentence(Number(id)),
+  'sentences.add': (s: vocab.SentenceInput) => vocab.addSentence(s),
+  'sentences.update': (id: number, patch: Partial<vocab.SentenceInput>) => vocab.updateSentence(Number(id), patch),
+  'sentences.delete': (ids: number[]) => vocab.deleteSentences(ids.map(Number)),
+  'sentences.export': (ids: number[], file: string, format: 'csv' | 'json') => vocab.exportSentences(ids.map(Number), file, format),
+  'media.crop': (pageId: number, rect: Rect) => {
+    const s = getSettings()
+    return saveCrop(Number(pageId), rect, s.contextImageQuality, s.contextImageMaxWidth)
+  },
+
+  // Anki
+  'anki.status': () => anki.ankiStatus(),
+  'anki.modelFields': (model: string) => modelFields(model),
+  'anki.pushTemplates': () => ensureModel(true),
+  'anki.export': (items: { kind: 'sentence' | 'vocab'; id: number }[], opts: { deck?: string; allowDuplicates?: boolean }) => anki.exportAnkiConnect(items, opts),
+  'anki.apkg': (items: { kind: 'sentence' | 'vocab'; id: number }[], file: string, deck?: string) => anki.exportApkg(items, file, deck),
+  'anki.preview': (item: { kind: 'sentence' | 'vocab'; id: number }) => anki.preview(item),
+
+  // stats & data
+  'stats.summary': () => stats.summary(),
+  'stats.start': (volumeId: number) => stats.startSession(Number(volumeId)),
+  'stats.beat': (sessionId: number, pages: number) => stats.beat(Number(sessionId), Number(pages)),
+  'backup.create': (file: string) => createBackup(file),
+  'backup.restore': (file: string) => invalidateSaved(restoreBackup(file))
+}
+
+export type Api = typeof handlers
+export type ApiMethod = keyof Api
+
+export function registerIpc(): void {
+  ipcMain.handle('api', async (event, method: string, args: unknown[]) => {
+    // Only our own UI (dev server or packaged file) may call the API.
+    const url = event.senderFrame?.url ?? ''
+    if (!url.startsWith('file://') && !url.startsWith(process.env.ELECTRON_RENDERER_URL ?? '\0')) throw new Error('Untrusted sender')
+    if (!Object.prototype.hasOwnProperty.call(handlers, method)) throw new Error(`Unknown API method: ${method}`)
+    const fn = handlers[method as ApiMethod] as (...a: unknown[]) => unknown
+    return fn(...(Array.isArray(args) ? args : []))
+  })
+}

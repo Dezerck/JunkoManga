@@ -1,0 +1,299 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { BarChart3, Bookmark, BookOpen, Clock, Layers, Library as LibraryIcon, MessageSquareQuote, PanelLeft, PanelRight, Settings as SettingsIcon, Send } from 'lucide-react'
+import { api, on, thumbUrl } from './api'
+import { emitAction, keyCombo, useStore } from './store'
+import { cx, IconButton, Progress } from './ui'
+import { DEFAULT_SHORTCUTS, type ShortcutAction } from '../../shared/settings'
+import type { OcrQueueState } from '../../shared/types'
+import { Library } from './views/Library'
+import { ContinueReading } from './views/ContinueReading'
+import { Reader } from './views/Reader'
+import { VocabView } from './views/Vocab'
+import { SentencesView } from './views/Sentences'
+import { BookmarksView } from './views/Bookmarks'
+import { AnkiView } from './views/Anki'
+import { StatsView } from './views/Stats'
+import { SettingsView } from './views/Settings'
+import { RightPanel } from './components/RightPanel'
+import { Dialogs } from './components/Dialogs'
+import { SetupWizard } from './components/SetupWizard'
+import { ImportDialog } from './components/ImportDialog'
+
+const NAV = [
+  { id: 'library', label: 'Library', icon: LibraryIcon },
+  { id: 'continue', label: 'Continue Reading', icon: Clock },
+  { id: 'vocab', label: 'Vocabulary Books', icon: Layers },
+  { id: 'sentences', label: 'Saved Sentences', icon: MessageSquareQuote },
+  { id: 'bookmarks', label: 'Bookmarks', icon: Bookmark },
+  { id: 'anki', label: 'Anki Export', icon: Send },
+  { id: 'stats', label: 'Statistics', icon: BarChart3 },
+  { id: 'settings', label: 'Settings', icon: SettingsIcon }
+] as const
+
+function Resizer({ side, onResize }: { side: 'left' | 'right'; onResize: (w: number) => void }) {
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-accent/40"
+      onPointerDown={(e) => {
+        const startX = e.clientX
+        const parent = (e.currentTarget as HTMLElement)[side === 'left' ? 'previousElementSibling' : 'nextElementSibling'] as HTMLElement
+        const start = parent.getBoundingClientRect().width
+        const move = (ev: PointerEvent): void => onResize(Math.max(180, Math.min(640, start + (side === 'left' ? 1 : -1) * (ev.clientX - startX))))
+        const up = (): void => {
+          window.removeEventListener('pointermove', move)
+          window.removeEventListener('pointerup', up)
+        }
+        window.addEventListener('pointermove', move)
+        window.addEventListener('pointerup', up)
+      }}
+    />
+  )
+}
+
+function ReadingSidebarInfo() {
+  const ctx = useStore((s) => s.ctx)
+  if (!ctx) return null
+  const pct = Math.round(((ctx.page.idx + 1) / Math.max(1, ctx.volume.pageCount)) * 100)
+  return (
+    <div className="mx-2 mt-3 rounded-lg border border-line bg-sunken p-2">
+      <div className="flex gap-2">
+        {ctx.volume.coverPageId && <img src={thumbUrl(ctx.volume.coverPageId)} className="h-16 w-11 rounded object-cover" alt="" />}
+        <div className="min-w-0 text-xs">
+          <div className="jp truncate font-medium">{ctx.seriesTitle}</div>
+          <div className="text-muted">Vol. {ctx.volume.number ?? '—'}</div>
+          <div className="text-muted">
+            Page {ctx.page.idx + 1} / {ctx.volume.pageCount}
+          </div>
+        </div>
+      </div>
+      <div className="mt-2">
+        <Progress value={pct / 100} />
+      </div>
+    </div>
+  )
+}
+
+function OcrStatus({ s }: { s: OcrQueueState | null }) {
+  if (!s || (!s.running && !s.queued && s.workerStatus !== 'starting')) return null
+  return (
+    <div className="mx-2 mb-2 rounded-lg border border-line bg-sunken p-2 text-[11px] text-muted">
+      <div className="mb-1 flex justify-between">
+        <span>{s.workerStatus === 'starting' ? 'Loading OCR models…' : s.paused ? 'OCR paused' : 'OCR running'}</span>
+        <span>{s.queued} queued</span>
+      </div>
+      <div className="flex gap-1">
+        {s.paused ? (
+          <button className="text-accent hover:underline" onClick={() => api('ocr.resume')}>
+            Resume
+          </button>
+        ) : (
+          <button className="hover:text-fg" onClick={() => api('ocr.pause')}>
+            Pause
+          </button>
+        )}
+        <span>·</span>
+        <button className="hover:text-fg" onClick={() => api('ocr.cancel')}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export function App() {
+  const st = useStore()
+  const { settings, view, leftOpen, rightOpen, focusMode } = st
+  const [dragging, setDragging] = useState(false)
+  const [importPath, setImportPath] = useState<string | null>(null)
+  const loaded = useRef(false)
+
+  useEffect(() => {
+    if (loaded.current) return
+    loaded.current = true
+    void st.loadSettings()
+    void st.refreshSaved()
+    void api('ocr.state').then((s) => useStore.setState({ ocr: s }))
+    const offs = [
+      on<OcrQueueState>('ocr:state', (s) => useStore.setState({ ocr: s })),
+      on<{ url: string }>('ocr:consent', () => {
+        useStore.setState({ view: 'settings' })
+        st.toast('info', 'Confirm sending images to your custom OCR endpoint in Settings > OCR.')
+      })
+    ]
+    return () => offs.forEach((o) => o())
+  }, [])
+
+  // Theme, accent, fonts, title bar colours.
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.theme = settings.theme
+    root.style.setProperty('--accent', settings.accent)
+    root.style.setProperty('--jp-font', settings.japaneseFont)
+    root.style.setProperty('--ui-size', `${settings.uiFontSize}px`)
+    const cs = getComputedStyle(root)
+    void api('window.titleBar', cs.getPropertyValue('--bg').trim() || '#141416', settings.theme === 'light' ? '#333333' : '#cccccc').catch(() => {})
+  }, [settings.theme, settings.accent, settings.japaneseFont, settings.uiFontSize])
+
+  // Global keyboard shortcuts (ignored while typing in a field).
+  useEffect(() => {
+    const map = { ...DEFAULT_SHORTCUTS, ...settings.shortcuts }
+    const handler = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement
+      if (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) {
+        if (e.key === 'Escape') t.blur()
+        return
+      }
+      if (useStore.getState().dialog && e.key !== 'Escape') return
+      const combo = keyCombo(e)
+      const action = (Object.keys(map) as ShortcutAction[]).find((k) => map[k] === combo)
+      if (!action) return
+      e.preventDefault()
+      if (action === 'fullscreen') void api('window.fullscreen')
+      else if (action === 'focusMode') useStore.setState((s) => ({ focusMode: !s.focusMode }))
+      else if (action === 'search') {
+        useStore.setState({ rightOpen: true, rightTab: 'dict' })
+        setTimeout(() => document.getElementById('dict-search')?.focus(), 30)
+      } else if (action === 'focusDictionary') {
+        useStore.setState({ rightOpen: true, rightTab: 'dict' })
+        setTimeout(() => document.getElementById('dict-results')?.focus(), 30)
+      } else emitAction(action)
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [settings.shortcuts])
+
+  const showLeft = leftOpen && !focusMode
+  const showRight = rightOpen && !focusMode
+  const setLeft = (o: boolean): void => {
+    useStore.setState({ leftOpen: o })
+    void api('settings.set', { sidebarLeftOpen: o })
+  }
+  const setRight = (o: boolean): void => {
+    useStore.setState({ rightOpen: o })
+    void api('settings.set', { sidebarRightOpen: o })
+  }
+
+  let main: ReactNode
+  switch (view) {
+    case 'reader':
+      main = st.reader ? <Reader key={st.reader.volumeId} /> : <Library />
+      break
+    case 'continue':
+      main = <ContinueReading />
+      break
+    case 'vocab':
+      main = <VocabView />
+      break
+    case 'sentences':
+      main = <SentencesView />
+      break
+    case 'bookmarks':
+      main = <BookmarksView />
+      break
+    case 'anki':
+      main = <AnkiView />
+      break
+    case 'stats':
+      main = <StatsView />
+      break
+    case 'settings':
+      main = <SettingsView />
+      break
+    default:
+      main = <Library onImport={setImportPath} />
+  }
+
+  return (
+    <div
+      className="flex h-full flex-col"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          setDragging(true)
+        }
+      }}
+      onDragLeave={(e) => e.currentTarget === e.target && setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragging(false)
+        const f = e.dataTransfer.files[0]
+        if (f) setImportPath(window.junko.pathForFile(f))
+      }}
+    >
+      {!focusMode && (
+        <header className="drag flex h-9 shrink-0 items-center gap-1 border-b border-line pl-2 pr-[140px]">
+          <IconButton className="no-drag" label="Toggle navigation" onClick={() => setLeft(!leftOpen)} active={leftOpen}>
+            <PanelLeft size={15} />
+          </IconButton>
+          <div className="flex items-center gap-1.5 px-1 text-[13px] font-semibold tracking-tight">
+            <BookOpen size={15} className="text-accent" /> JunkoManga
+          </div>
+          <div className="flex-1" />
+          <IconButton className="no-drag" label="Toggle learning panel" onClick={() => setRight(!rightOpen)} active={rightOpen}>
+            <PanelRight size={15} />
+          </IconButton>
+        </header>
+      )}
+      <div className="flex min-h-0 flex-1">
+        {showLeft && (
+          <>
+            <nav className="flex shrink-0 flex-col border-r border-line bg-raised/40" style={{ width: settings.sidebarLeftWidth }} aria-label="Main">
+              <div className="flex-1 overflow-auto py-2">
+                {NAV.map((n) => (
+                  <button
+                    key={n.id}
+                    onClick={() => st.go(n.id)}
+                    aria-current={view === n.id}
+                    className={cx(
+                      'mx-2 flex w-[calc(100%-1rem)] items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',
+                      view === n.id ? 'bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg'
+                    )}
+                  >
+                    <n.icon size={15} /> {n.label}
+                  </button>
+                ))}
+                {view === 'reader' && <ReadingSidebarInfo />}
+              </div>
+              <OcrStatus s={st.ocr} />
+            </nav>
+            <Resizer side="left" onResize={(w) => useStore.setState((s) => ({ settings: { ...s.settings, sidebarLeftWidth: w } }))} />
+          </>
+        )}
+        <main className="relative min-w-0 flex-1" onPointerUp={() => void api('settings.set', { sidebarLeftWidth: useStore.getState().settings.sidebarLeftWidth, sidebarRightWidth: useStore.getState().settings.sidebarRightWidth })}>
+          {main}
+        </main>
+        {showRight && (
+          <>
+            <Resizer side="right" onResize={(w) => useStore.setState((s) => ({ settings: { ...s.settings, sidebarRightWidth: w } }))} />
+            <aside className="flex shrink-0 flex-col border-l border-line bg-raised/40" style={{ width: settings.sidebarRightWidth }} aria-label="Learning panel">
+              <RightPanel />
+            </aside>
+          </>
+        )}
+      </div>
+      {dragging && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-accent/10 ring-4 ring-inset ring-accent/60">
+          <div className="rounded-xl bg-raised px-6 py-4 text-sm shadow-xl">Drop a manga folder or .cbz to import</div>
+        </div>
+      )}
+      <ImportDialog path={importPath} onClose={() => setImportPath(null)} />
+      <Dialogs />
+      <SetupWizard />
+      <div className="pointer-events-none fixed bottom-4 left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2" role="status" aria-live="polite">
+        {st.toasts.map((t) => (
+          <div
+            key={t.id}
+            className={cx(
+              'pointer-events-auto max-w-lg rounded-lg border px-3 py-2 text-[13px] shadow-lg fade-in',
+              t.kind === 'error' ? 'border-danger/40 bg-raised text-danger' : t.kind === 'ok' ? 'border-ok/40 bg-raised text-fg' : 'border-line bg-raised'
+            )}
+          >
+            {t.text}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

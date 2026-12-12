@@ -1,0 +1,38 @@
+appId: com.junkomanga.app
+productName: JunkoManga
+copyright: JunkoManga
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+asarUnpack:
+  - node_modules/kuromoji/dict/**
+  - '**/*.node'
+extraResources:
+  - from: resources/bin
+    to: bin
+  - from: python
+    to: python
+  - from: resources/licenses
+    to: licenses
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  icon: build/icon.png
+  signAndEditExecutable: true
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  artifactName: JunkoManga-Setup-${version}.exe
+  deleteAppDataOnUninstall: false
+portable:
+  artifactName: JunkoManga-Portable-${version}.exe
+npmRebuild: true

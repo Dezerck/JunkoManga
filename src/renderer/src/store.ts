@@ -1,0 +1,118 @@
+import { create } from 'zustand'
+import { api } from './api'
+import { DEFAULT_SETTINGS, type Settings, type ShortcutAction } from '../../shared/settings'
+import type { OcrQueueState, OcrRegion, Page, Volume } from '../../shared/types'
+
+export type View = 'library' | 'continue' | 'reader' | 'vocab' | 'sentences' | 'bookmarks' | 'anki' | 'stats' | 'settings'
+export type RightTab = 'dict' | 'analysis' | 'vocab' | 'sentences'
+
+export interface ReaderContext {
+  volume: Volume
+  seriesTitle: string
+  page: Page
+}
+
+export interface Toast {
+  id: number
+  kind: 'ok' | 'error' | 'info'
+  text: string
+}
+
+interface State {
+  settings: Settings
+  view: View
+  seriesId: number | null
+  reader: { volumeId: number; pageIdx: number | null; highlightRegionId?: number } | null
+  ctx: ReaderContext | null
+  region: OcrRegion | null // selected speech bubble
+  lookup: { text: string; base: string | null; nonce: number } | null
+  rightTab: RightTab
+  rightOpen: boolean
+  leftOpen: boolean
+  focusMode: boolean
+  ocr: OcrQueueState | null
+  toasts: Toast[]
+  savedForms: Set<string>
+  dialog: { kind: 'saveWord' | 'saveSentence' | 'ankiPreview' | 'import'; data?: unknown } | null
+  loadSettings: () => Promise<void>
+  updateSettings: (patch: Partial<Settings>) => Promise<void>
+  go: (view: View) => void
+  openReader: (volumeId: number, pageIdx?: number | null, highlightRegionId?: number) => void
+  selectRegion: (r: OcrRegion | null) => void
+  lookUp: (text: string, base?: string | null) => void
+  toast: (kind: Toast['kind'], text: string) => void
+  refreshSaved: () => Promise<void>
+}
+
+let toastId = 0
+
+export const useStore = create<State>((set, get) => ({
+  settings: DEFAULT_SETTINGS,
+  view: 'library',
+  seriesId: null,
+  reader: null,
+  ctx: null,
+  region: null,
+  lookup: null,
+  rightTab: 'dict',
+  rightOpen: true,
+  leftOpen: true,
+  focusMode: false,
+  ocr: null,
+  toasts: [],
+  savedForms: new Set(),
+  dialog: null,
+  loadSettings: async () => {
+    const s = await api('settings.get')
+    set({ settings: s, leftOpen: s.sidebarLeftOpen, rightOpen: s.sidebarRightOpen })
+  },
+  updateSettings: async (patch) => {
+    set({ settings: { ...get().settings, ...patch } })
+    try {
+      set({ settings: await api('settings.set', patch) })
+    } catch (e) {
+      get().toast('error', (e as Error).message)
+    }
+  },
+  go: (view) => set({ view, focusMode: false }),
+  openReader: (volumeId, pageIdx = null, highlightRegionId) => set({ view: 'reader', reader: { volumeId, pageIdx, highlightRegionId }, region: null }),
+  selectRegion: (region) => set({ region, ...(region ? { rightTab: get().rightTab === 'dict' ? 'analysis' : get().rightTab } : {}) }),
+  lookUp: (text, base = null) => set({ lookup: { text, base, nonce: Date.now() }, rightTab: 'dict', rightOpen: true }),
+  toast: (kind, text) => {
+    const id = ++toastId
+    set({ toasts: [...get().toasts, { id, kind, text }] })
+    setTimeout(() => set({ toasts: get().toasts.filter((t) => t.id !== id) }), kind === 'error' ? 8000 : 3500)
+  },
+  refreshSaved: async () => set({ savedForms: new Set(await api('dict.savedForms')) })
+}))
+
+/** Runs an async action and reports failures as a toast instead of failing silently. */
+export async function attempt<T>(fn: () => Promise<T>, ok?: string): Promise<T | undefined> {
+  try {
+    const r = await fn()
+    if (ok) useStore.getState().toast('ok', ok)
+    return r
+  } catch (e) {
+    useStore.getState().toast('error', (e as Error).message)
+    return undefined
+  }
+}
+
+// Keyboard shortcut actions are broadcast as DOM events so any view can react.
+export const emitAction = (a: ShortcutAction): boolean => window.dispatchEvent(new CustomEvent('junko:action', { detail: a }))
+export function onAction(cb: (a: ShortcutAction) => void): () => void {
+  const h = (e: Event): void => cb((e as CustomEvent<ShortcutAction>).detail)
+  window.addEventListener('junko:action', h)
+  return () => window.removeEventListener('junko:action', h)
+}
+
+export const regionText = (r: OcrRegion): string => r.correctedText ?? r.text
+
+/** Opens the reader at a saved item's source page and highlights its region. */
+export async function openSource(pageId: number | null, regionId: number | null): Promise<void> {
+  if (!pageId) return useStore.getState().toast('info', 'The source page of this item is no longer in the library.')
+  const loc = await attempt(() => api('library.locate', pageId))
+  if (loc) useStore.getState().openReader(loc.volumeId, loc.idx, regionId ?? undefined)
+}
+
+export const keyCombo = (e: KeyboardEvent): string => [e.ctrlKey && 'Ctrl', e.shiftKey && 'Shift', e.altKey && 'Alt', e.code].filter(Boolean).join('+')

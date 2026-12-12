@@ -1,0 +1,88 @@
+import Database from 'better-sqlite3'
+import { app } from 'electron'
+import { join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+
+// JUNKO_DATA_DIR lets tests and portable setups use an isolated data folder.
+export const dataDir = process.env.JUNKO_DATA_DIR || app.getPath('userData')
+export const mediaDir = join(dataDir, 'media')
+export const thumbDir = join(dataDir, 'cache', 'thumbs')
+export const tmpDir = join(dataDir, 'cache', 'tmp')
+for (const d of [dataDir, mediaDir, thumbDir, tmpDir]) mkdirSync(d, { recursive: true })
+
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE series(id INTEGER PRIMARY KEY, title TEXT NOT NULL, author TEXT, custom_cover TEXT,
+    favorite INTEGER NOT NULL DEFAULT 0, created_at INTEGER, updated_at INTEGER);
+  CREATE TABLE volumes(id INTEGER PRIMARY KEY, series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, number REAL, folder_path TEXT NOT NULL UNIQUE, source_type TEXT NOT NULL DEFAULT 'folder',
+    cover_page_id INTEGER, page_count INTEGER NOT NULL DEFAULT 0, missing INTEGER NOT NULL DEFAULT 0, created_at INTEGER);
+  CREATE TABLE pages(id INTEGER PRIMARY KEY, volume_id INTEGER NOT NULL REFERENCES volumes(id) ON DELETE CASCADE,
+    idx INTEGER NOT NULL, file_name TEXT NOT NULL, width INTEGER, height INTEGER, is_cover INTEGER NOT NULL DEFAULT 0,
+    ocr_status TEXT NOT NULL DEFAULT 'none', ocr_hash TEXT, ocr_error TEXT, UNIQUE(volume_id, idx));
+  CREATE INDEX ix_pages_ocr ON pages(ocr_status);
+  CREATE TABLE reading_progress(volume_id INTEGER PRIMARY KEY REFERENCES volumes(id) ON DELETE CASCADE,
+    page_idx INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, updated_at INTEGER);
+  CREATE TABLE bookmarks(id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    note TEXT NOT NULL DEFAULT '', created_at INTEGER);
+  CREATE TABLE collections(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+  CREATE TABLE collection_series(collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE, PRIMARY KEY(collection_id, series_id));
+  CREATE TABLE ocr_regions(id INTEGER PRIMARY KEY, page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, lines TEXT NOT NULL DEFAULT '[]',
+    text TEXT NOT NULL DEFAULT '', corrected_text TEXT, vertical INTEGER NOT NULL DEFAULT 1,
+    reading_order INTEGER NOT NULL DEFAULT 0, confidence REAL, model TEXT NOT NULL DEFAULT '',
+    manual INTEGER NOT NULL DEFAULT 0, created_at INTEGER);
+  CREATE INDEX ix_regions_page ON ocr_regions(page_id);
+  CREATE TABLE dictionary_cache(key TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
+  CREATE TABLE vocab_books(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at INTEGER);
+  CREATE TABLE vocab_entries(id INTEGER PRIMARY KEY, word TEXT NOT NULL, dict_form TEXT NOT NULL, reading TEXT NOT NULL DEFAULT '',
+    furigana TEXT NOT NULL DEFAULT '', definitions TEXT NOT NULL DEFAULT '', pos TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '', page_id INTEGER REFERENCES pages(id) ON DELETE SET NULL,
+    region_id INTEGER, series_title TEXT NOT NULL DEFAULT '', volume_number REAL, page_number INTEGER, image TEXT,
+    tags TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'new', anki_note_id INTEGER, anki_exported_at INTEGER,
+    created_at INTEGER, updated_at INTEGER);
+  CREATE INDEX ix_vocab_form ON vocab_entries(dict_form, reading);
+  CREATE TABLE vocab_memberships(book_id INTEGER NOT NULL REFERENCES vocab_books(id) ON DELETE CASCADE,
+    entry_id INTEGER NOT NULL REFERENCES vocab_entries(id) ON DELETE CASCADE, PRIMARY KEY(book_id, entry_id));
+  CREATE TABLE sentences(id INTEGER PRIMARY KEY, text TEXT NOT NULL, ocr_text TEXT NOT NULL DEFAULT '',
+    target_word TEXT NOT NULL DEFAULT '', dict_form TEXT NOT NULL DEFAULT '', reading TEXT NOT NULL DEFAULT '',
+    furigana TEXT NOT NULL DEFAULT '', definition TEXT NOT NULL DEFAULT '', translation TEXT NOT NULL DEFAULT '',
+    breakdown TEXT NOT NULL DEFAULT '', grammar_notes TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+    page_id INTEGER REFERENCES pages(id) ON DELETE SET NULL, region_id INTEGER, series_title TEXT NOT NULL DEFAULT '',
+    volume_number REAL, page_number INTEGER, crop TEXT, image TEXT, tags TEXT NOT NULL DEFAULT '[]',
+    anki_note_id INTEGER, anki_exported_at INTEGER, created_at INTEGER, updated_at INTEGER);
+  CREATE TABLE anki_exports(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, item_id INTEGER NOT NULL, method TEXT NOT NULL,
+    note_id INTEGER, deck TEXT, exported_at INTEGER NOT NULL, ok INTEGER NOT NULL, error TEXT);
+  CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE reading_sessions(id INTEGER PRIMARY KEY, volume_id INTEGER, started_at INTEGER NOT NULL,
+    ended_at INTEGER NOT NULL, pages_turned INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE page_reads(page_id INTEGER PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE, first_read_at INTEGER NOT NULL);
+  `
+]
+
+function open(file: string): Database.Database {
+  const d = new Database(file)
+  d.pragma('journal_mode = WAL') // crash-safe writes; interrupted transactions roll back
+  d.pragma('foreign_keys = ON')
+  d.pragma('synchronous = NORMAL')
+  const version = d.pragma('user_version', { simple: true }) as number
+  for (let v = version; v < MIGRATIONS.length; v++) {
+    d.transaction(() => {
+      d.exec(MIGRATIONS[v])
+      d.pragma(`user_version = ${v + 1}`)
+    })()
+  }
+  return d
+}
+
+export const dbFile = join(dataDir, 'junkomanga.db')
+export let db = open(dbFile)
+
+/** Used by restore: close, swap the file, reopen. */
+export function reopen(): void {
+  db.close()
+  db = open(dbFile)
+}
+
+export const now = (): number => Date.now()
