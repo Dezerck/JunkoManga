@@ -150,6 +150,15 @@ export function SettingsView() {
 
           {section === 'reading' && (
             <Card title="Reading">
+              <Field label="Import start folder" hint="Import folder and Import CBZ open here, e.g. the folder that holds your manga.">
+                <div className="flex items-center gap-2">
+                  <Button onClick={async () => {
+                    const folder = await api('dialog.openFolder', 'Choose where imports should start', s.importFolder)
+                    if (folder) set({ importFolder: folder })
+                  }}>Choose folder…</Button>
+                  {s.importFolder && <><span className="break-all text-xs text-muted">{s.importFolder}</span><Button variant="ghost" size="sm" onClick={() => set({ importFolder: '' })}>Clear</Button></>}
+                </div>
+              </Field>
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Reading direction">
                   <Select className="w-full" value={s.readingDirection} onChange={(e) => set({ readingDirection: e.target.value as Settings['readingDirection'] })}>

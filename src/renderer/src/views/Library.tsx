@@ -123,7 +123,8 @@ export function Library({ onImport }: { onImport?: (p: string, series?: string) 
   useEffect(() => void api('library.collections').then(setCollections), [series])
 
   const pick = async (kind: 'folder' | 'archive', series?: string): Promise<void> => {
-    const p = kind === 'folder' ? await api('dialog.openFolder', 'Choose a manga folder (one volume or a parent folder of volumes)') : await api('dialog.openFile', [{ name: 'Comic archives', extensions: ['cbz', 'zip'] }])
+    const start = useStore.getState().settings.importFolder
+    const p = kind === 'folder' ? await api('dialog.openFolder', 'Choose a manga folder (one volume or a parent folder of volumes)', start) : await api('dialog.openFile', [{ name: 'Comic archives', extensions: ['cbz', 'zip'] }], start)
     if (p) onImport?.(p, series)
   }
 

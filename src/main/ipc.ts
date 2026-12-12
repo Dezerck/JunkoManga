@@ -71,8 +71,8 @@ export const handlers = {
     }
   },
   // dialogs & shell
-  'dialog.openFolder': async (title = 'Choose a folder') => (await dialog.showOpenDialog(win()!, { title, properties: ['openDirectory'] })).filePaths[0] ?? null,
-  'dialog.openFile': async (filters: Electron.FileFilter[] = []) => (await dialog.showOpenDialog(win()!, { properties: ['openFile'], filters })).filePaths[0] ?? null,
+  'dialog.openFolder': async (title = 'Choose a folder', defaultPath?: string) => (await dialog.showOpenDialog(win()!, { title, defaultPath: defaultPath || undefined, properties: ['openDirectory'] })).filePaths[0] ?? null,
+  'dialog.openFile': async (filters: Electron.FileFilter[] = [], defaultPath?: string) => (await dialog.showOpenDialog(win()!, { defaultPath: defaultPath || undefined, properties: ['openFile'], filters })).filePaths[0] ?? null,
   'dialog.saveFile': async (defaultPath: string, filters: Electron.FileFilter[] = []) => (await dialog.showSaveDialog(win()!, { defaultPath, filters })).filePath ?? null,
   'shell.openExternal': (url: string) => {
     if (!/^https:\/\/(jisho\.org|ankiweb\.net|github\.com|foosoft\.net)\//.test(url)) throw new Error('Blocked URL')
