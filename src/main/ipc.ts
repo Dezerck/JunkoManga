@@ -160,7 +160,7 @@ export const handlers = {
   'dict.kanji': (text: string) => kanjiInfo(String(text)),
   'dict.analyze': (text: string) => analyze(String(text).slice(0, 2000), (b) => savedSet().has(b)),
   'dict.savedForms': () => [...savedSet()],
-  'ai.explain': (sentence: string, context: string[] = []) => explain(String(sentence), context.map(String)),
+  'ai.explain': (sentence: string, context: string[] = [], series = '') => explain(String(sentence), context.map(String), String(series).slice(0, 200)),
   'ai.models': () => availableModels(),
 
   // vocabulary & sentences

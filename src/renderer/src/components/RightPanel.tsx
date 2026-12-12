@@ -302,7 +302,7 @@ function AnalysisTab() {
                 setAiBusy(true)
                 setAiErr(null)
                 try {
-                  setAi(await api('ai.explain', text, []))
+                  setAi(await api('ai.explain', text, [], useStore.getState().ctx?.seriesTitle ?? ''))
                 } catch (e) {
                   setAiErr((e as Error).message)
                 } finally {

@@ -1,6 +1,7 @@
 // Optional AI translation + grammar notes. Nothing here runs unless the user configures a provider.
 import Anthropic from '@anthropic-ai/sdk'
 import { getSecret, getSettings } from './settings'
+import { tokenize } from './dict/tokenize'
 
 export interface AiExplanation {
   natural: string
@@ -12,6 +13,7 @@ export interface AiExplanation {
 const BASE = `You help an English-speaking learner read Japanese manga. Given one line of manga dialogue (OCR text, may contain small errors),
 return: a natural English translation, a literal word-by-word-ish translation, and concise grammar notes covering particles,
 conjugations and set expressions that appear in the line.`
+const NAMES = `\nCharacter names stay names: romanise them (e.g. 太郎 → Tarō) instead of translating their kanji. A kanji word followed by an honorific such as 兄ちゃん, さん, くん or 様 is usually a name.`
 const NO_SPOILERS = `\nExplain only the given line. Do not mention or speculate about plot, characters' futures, or events outside the line (spoiler-free).`
 
 const SCHEMA = {
@@ -53,11 +55,15 @@ export async function availableModels(): Promise<string[]> {
   return [...new Set(json.data.flatMap((item) => typeof item?.id === 'string' && item.id ? [item.id] : []))].sort()
 }
 
-export async function explain(sentence: string, context: string[] = []): Promise<AiExplanation> {
+export async function explain(sentence: string, context: string[] = [], series = ''): Promise<AiExplanation> {
   const s = getSettings()
-  const user = `${context.length ? `Previous lines on this page (context only):\n${context.join('\n')}\n\n` : ''}Line to explain:\n${sentence}`
+  // Readings of the kanji words, from our own tokenizer: small models otherwise guess unfamiliar kanji (and names) from their meaning.
+  const readings = (await tokenize(sentence).catch(() => []))
+    .filter((t) => /\p{Script=Han}/u.test(t.surface) && t.reading && t.reading !== t.surface)
+    .map((t) => `${t.surface} = ${t.reading}`)
+  const user = `${series ? `Series: ${series}\n` : ''}${readings.length ? `Readings: ${readings.join(', ')}\n` : ''}${context.length ? `Previous lines on this page (context only):\n${context.join('\n')}\n\n` : ''}Line to explain:\n${sentence}`
   if (s.aiProvider === 'none') throw new Error('No AI provider is configured. Add one in Settings > AI to get translations.')
-  const SYSTEM = BASE + (s.spoilerFree ? NO_SPOILERS : '')
+  const SYSTEM = BASE + NAMES + (s.spoilerFree ? NO_SPOILERS : '')
 
   if (s.aiProvider === 'anthropic') {
     const apiKey = getSecret('aiKey')

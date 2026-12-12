@@ -432,7 +432,7 @@ function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean };
   const explain = async (): Promise<void> => {
     setBusy('ai')
     try {
-      const r = await api('ai.explain', text, [])
+      const r = await api('ai.explain', text, [], ctx?.seriesTitle ?? '')
       setF((p) => ({ ...p, translation: r.natural, grammarNotes: r.grammar }))
       setAiFilled(true)
     } catch (e) {
