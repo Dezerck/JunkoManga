@@ -32,6 +32,7 @@ export function buildSpreads(pages: Page[], mode: 'single' | 'double' | 'vertica
 export function Reader() {
   const { reader, settings, updateSettings, toast, selectRegion } = useStore()
   const region = useStore((s) => s.region)
+  const focusMode = useStore((s) => s.focusMode)
   const [volume, setVolume] = useState<Volume | null>(null)
   const [seriesTitle, setSeriesTitle] = useState('')
   const [pages, setPages] = useState<Page[]>([])
@@ -369,7 +370,7 @@ export function Reader() {
 
   return (
     <div className="flex h-full flex-col" style={{ background: 'var(--reader-bg)' }}>
-      {!useStore.getState().focusMode && (
+      {!focusMode && (
         <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line bg-surface px-2">
           <IconButton label="Back to library" onClick={() => useStore.setState({ view: 'library', seriesId: volume.seriesId })}>
             <ArrowLeft size={16} />
@@ -378,7 +379,7 @@ export function Reader() {
             {seriesTitle} <span className="text-muted">· {volume.number != null ? `Vol. ${volume.number}` : volume.title}</span>
           </div>
           <form
-            className="ml-2 flex items-center gap-1 text-xs text-muted"
+            className="ml-2 flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-muted"
             onSubmit={(e) => {
               e.preventDefault()
               const n = Number(jump)
@@ -386,7 +387,7 @@ export function Reader() {
               setJump('')
             }}
           >
-            <Input aria-label="Jump to page" className="h-7 w-14 text-center" placeholder={String(idx + 1)} value={jump} onChange={(e) => setJump(e.target.value.replace(/\D/g, ''))} />/ {pages.length}
+            <Input aria-label="Jump to page" className="h-7 text-center" style={{ width: 56 }} placeholder={String(idx + 1)} value={jump} onChange={(e) => setJump(e.target.value.replace(/\D/g, ''))} />/ {pages.length}
           </form>
           <div className="flex-1" />
           <Select aria-label="Reading mode" value={mode} onChange={(e) => updateSettings({ readingMode: e.target.value as typeof mode })} className="h-7 text-xs">
@@ -537,7 +538,7 @@ export function Reader() {
       )}
 
       {thumbs && <Thumbs pages={pages} current={idx} rtl={rtl} onPick={goTo} />}
-      {!useStore.getState().focusMode && (
+      {!focusMode && (
         <div className="flex h-9 shrink-0 items-center gap-3 border-t border-line bg-surface px-4">
           <span className="w-16 text-xs tabular-nums text-muted">
             {idx + 1} / {pages.length}
@@ -545,7 +546,7 @@ export function Reader() {
           <input aria-label="Page slider" type="range" min={0} max={pages.length - 1} value={idx} onChange={(e) => goTo(Number(e.target.value))} className="flex-1 accent-[var(--accent)]" style={{ direction: rtl ? 'rtl' : 'ltr' }} />
         </div>
       )}
-      {useStore.getState().focusMode && (
+      {focusMode && (
         <button className="absolute right-3 top-3 z-20 rounded-md bg-black/50 px-2 py-1 text-xs text-white/80 opacity-0 transition-opacity hover:opacity-100" onClick={() => useStore.setState({ focusMode: false })}>
           Exit focus mode (Z)
         </button>

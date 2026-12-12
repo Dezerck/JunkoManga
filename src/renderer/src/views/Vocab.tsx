@@ -15,7 +15,7 @@ export const STATUSES: { id: LearningStatus; label: string; tone: 'neutral' | 'a
 
 /** Shared export actions for vocab and sentence lists (file + Anki). */
 export async function exportItems(kind: 'vocab' | 'sentence', ids: number[], how: 'csv' | 'json' | 'apkg' | 'anki'): Promise<void> {
-  const { toast, settings } = useStore.getState()
+  const { toast } = useStore.getState()
   if (!ids.length) return toast('info', 'Select items first.')
   if (how === 'anki') {
     const res = await attempt(() => api('anki.export', ids.map((id) => ({ kind, id })), {}))
@@ -31,7 +31,7 @@ export async function exportItems(kind: 'vocab' | 'sentence', ids: number[], how
   const file = await api('dialog.saveFile', `junkomanga-${kind === 'vocab' ? 'vocabulary' : 'sentences'}.${ext}`, [{ name: ext.toUpperCase(), extensions: [ext] }])
   if (!file) return
   if (how === 'apkg') {
-    const r = await attempt(() => api('anki.apkg', ids.map((id) => ({ kind, id })), file, settings.ankiDeck))
+    const r = await attempt(() => api('anki.apkg', ids.map((id) => ({ kind, id })), file))
     if (r) toast('ok', `Wrote ${r.notes} notes and ${r.media} images to ${file}${r.skipped.length ? ` (${r.skipped.length} skipped)` : ''}`)
     return
   }

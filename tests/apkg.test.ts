@@ -42,6 +42,17 @@ describe('writeApkg', () => {
     expect((db.prepare('SELECT count(*) n FROM cards').get() as { n: number }).n).toBe(1)
     db.close()
   })
+  it('uses a given note type id so Anki maps the import onto the existing note type', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'apkg-test-'))
+    const out = join(dir, 'out.apkg')
+    writeApkg({ modelId: 1712345678901, deckName: 'D', modelName: 'M', fieldNames: ['Expression'], front: '{{Expression}}', back: '{{FrontSide}}', css: '', notes: [{ guidSeed: 's', fields: ['x'], tags: [] }], media: [] }, out)
+    const colPath = join(dir, 'col.anki2')
+    writeFileSync(colPath, new AdmZip(out).getEntry('collection.anki2')!.getData())
+    const db = new Database(colPath, { readonly: true })
+    expect(Object.keys(JSON.parse((db.prepare('SELECT models FROM col').get() as { models: string }).models))).toEqual(['1712345678901'])
+    expect((db.prepare('SELECT mid FROM notes').get() as { mid: number }).mid).toBe(1712345678901)
+    db.close()
+  })
   it('derives stable ids', () => {
     expect(stableId('deck:x')).toBe(stableId('deck:x'))
     expect(stableId('deck:x')).not.toBe(stableId('deck:y'))

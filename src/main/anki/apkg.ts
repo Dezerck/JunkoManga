@@ -14,6 +14,7 @@ export interface ApkgNote {
 }
 
 export interface ApkgInput {
+  modelId?: number // reuse the id of the note type already in the user's Anki so imports don't create "Name+" copies
   deckName: string
   modelName: string
   fieldNames: string[]
@@ -68,7 +69,7 @@ export function writeApkg(input: ApkgInput, outFile: string): { notes: number; m
     db.exec(SCHEMA)
     const nowMs = Date.now()
     const nowS = Math.floor(nowMs / 1000)
-    const mid = stableId(`model:${input.modelName}`)
+    const mid = input.modelId ?? stableId(`model:${input.modelName}`)
     const did = stableId(`deck:${input.deckName}`)
     const model = {
       id: String(mid),

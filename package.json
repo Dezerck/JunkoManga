@@ -14,7 +14,8 @@
     "test": "node scripts/run-electron-node.mjs node_modules/vitest/vitest.mjs run",
     "e2e": "node scripts/e2e.mjs",
     "postinstall": "electron-builder install-app-deps",
-    "dist": "electron-vite build && electron-builder --win --x64"
+    "dist": "node scripts/licenses.mjs && electron-vite build && electron-builder --win --x64",
+    "verify:packaged": "node scripts/verify-packaged.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

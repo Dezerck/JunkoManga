@@ -258,7 +258,7 @@ function SeriesEditor({ series, collections, onDone }: { series: Series; collect
               }
             }}
           >
-            <Input className="h-7 w-36" placeholder="New collection" value={newCol} onChange={(e) => setNewCol(e.target.value)} />
+            <Input className="h-7" style={{ width: 144 }} placeholder="New collection" value={newCol} onChange={(e) => setNewCol(e.target.value)} />
             <Button size="sm" type="submit">
               Add
             </Button>

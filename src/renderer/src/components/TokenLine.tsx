@@ -53,6 +53,7 @@ export function TokenLine({ text, tokens, large, activeBase }: { text: string; t
             t.isWord ? (
               <span
                 key={i}
+                data-base={t.base}
                 onClick={() => !window.getSelection()?.toString() && lookUp(t.surface, t.base)}
                 onMouseEnter={(e) => {
                   if (!settings.hoverDictionary || !t.gloss) return

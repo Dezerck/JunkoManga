@@ -530,7 +530,7 @@ function AnkiPreviewDialog({ item: given, onClose }: { item?: ExportItem; onClos
   }, [item])
 
   const dark = settings.theme !== 'light'
-  const doc = card ? `<!doctype html><html><head><meta charset="utf-8"><style>${card.css}</style></head><body class="card${dark ? ' nightMode night_mode' : ''}" style="margin:0;padding:16px;${dark ? 'background:#2f2f31;color:#eee' : 'background:#fff'}">${side === 'front' ? card.front : card.back}</body></html>` : ''
+  const doc = card ? `<!doctype html><html><head><meta charset="utf-8"><style>${card.css}</style></head><body class="card${dark ? ' nightMode night_mode' : ''}" style="margin:0;padding:16px;min-height:100vh;box-sizing:border-box">${side === 'front' ? card.front : card.back}</body></html>` : ''
 
   return (
     <Dialog

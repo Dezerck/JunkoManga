@@ -134,8 +134,11 @@ export async function exportApkg(items: ExportItem[], file: string, deck?: strin
     }
   }
   if (!built.length) throw new Error('Nothing to export.')
+  // If Anki is running and already has our note type, reuse its id so importing maps onto it.
+  const known = await invoke<Record<string, number>>('modelNamesAndIds').catch(() => ({}) as Record<string, number>)
   const res = writeApkg(
     {
+      modelId: known['JunkoManga Sentence Mining'],
       deckName: deck || s.ankiDeck,
       modelName: 'JunkoManga Sentence Mining',
       fieldNames: [...NOTE_FIELDS],
