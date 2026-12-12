@@ -58,6 +58,15 @@ const MIGRATIONS: string[] = [
   CREATE TABLE reading_sessions(id INTEGER PRIMARY KEY, volume_id INTEGER, started_at INTEGER NOT NULL,
     ended_at INTEGER NOT NULL, pages_turned INTEGER NOT NULL DEFAULT 0);
   CREATE TABLE page_reads(page_id INTEGER PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE, first_read_at INTEGER NOT NULL);
+  `,
+  // Double-page spreads: detection results per adjacent page pair plus the user's decisions (presentation only).
+  `
+  CREATE TABLE page_spreads(volume_id INTEGER NOT NULL REFERENCES volumes(id) ON DELETE CASCADE,
+    first_page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    second_page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    auto_confidence REAL, auto_version TEXT, manual TEXT CHECK (manual IN ('linked', 'unlinked')),
+    swapped INTEGER NOT NULL DEFAULT 0, seam TEXT, updated_at INTEGER, PRIMARY KEY(first_page_id, second_page_id));
+  CREATE INDEX ix_spreads_volume ON page_spreads(volume_id);
   `
 ]
 

@@ -133,7 +133,8 @@ async function pump(): Promise<void> {
   running = true
   emitState()
   try {
-    while (!paused && (high.length || low.length)) {
+    // Pause holds background work only; pages on screen ('now') still run.
+    while (high.length || (!paused && low.length)) {
       const pageId = (high.length ? high.shift() : low.shift())!
       current = pageId
       emitState()

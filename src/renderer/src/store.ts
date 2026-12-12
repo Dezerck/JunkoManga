@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { api } from './api'
 import { DEFAULT_SETTINGS, type Settings, type ShortcutAction } from '../../shared/settings'
 import type { OcrQueueState, OcrRegion, Page, Volume } from '../../shared/types'
+import type { SpreadSource } from '../../shared/spread'
 
 export type View = 'library' | 'continue' | 'reader' | 'vocab' | 'sentences' | 'bookmarks' | 'anki' | 'stats' | 'settings'
 export type RightTab = 'dict' | 'analysis' | 'vocab' | 'sentences'
@@ -10,6 +11,8 @@ export interface ReaderContext {
   volume: Volume
   seriesTitle: string
   page: Page
+  visible: Page[] // every page on screen (two for a spread or double-page view)
+  spread: SpreadSource | null // set when the visible pages are one linked double-page spread (left to right)
 }
 
 export interface Toast {

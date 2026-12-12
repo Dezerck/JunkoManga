@@ -5,6 +5,8 @@ A Windows desktop reader for learning Japanese from raw manga:
 
 - Library that references your existing folders (never copies, renames or modifies them). Folders or CBZ/ZIP, recursive import, natural sort, 第N巻 volume detection, covers, progress, favourites, collections, missing-folder relocation.
 - Reader: single page, two-page spread, vertical scroll; right-to-left by default; fit width/height/window, wheel/keyboard zoom, drag to pan, thumbnails, slider, jump to page, bookmarks, fullscreen and distraction-free mode.
+- Double-page spreads split across two image files are detected from the artwork at the seam and shown as one seamless image; uncertain matches are only suggested. Link, unlink, swap sides or adjust the seam yourself — your choice always wins and is remembered. Display only: image files are never merged or changed.
+- Animated library: the cover and title glide into the series screen and back (off when Windows asks for reduced motion).
 - Local OCR (comic-text-detector + manga-ocr on your GPU or CPU) with an invisible, zoom-aligned overlay of speech bubbles. Results are cached; unchanged pages are never re-processed. Manual regions, corrections, per-bubble/page re-runs, background prefetch and whole-volume/series batches with pause/resume/cancel. Optional custom HTTP OCR endpoint (only after explicit consent for that URL).
 - Dictionary: offline JMdict + KANJIDIC2 with jisho.org fallback, deinflection (勝った→勝つ, 騙された→騙す, 食べている→食べる), furigana, part of speech, JLPT, common flag, kanji details, “Open on Jisho”.
 - Sentence analysis with clickable words, hover glosses, conjugation labels; optional AI translation (Anthropic Claude or a local Ollama/OpenAI-compatible model), always labelled “AI-generated”.
@@ -35,6 +37,18 @@ The setup window offers two optional downloads (both can be done later in **Sett
 3. Click a word in the bubble card (or select part of it) — the right panel shows the dictionary entry. **V** saves the word, **S** saves the sentence with a context image (bubble / larger panel / custom crop / full page).
 4. **Anki Export**: test the AnkiConnect connection, choose a deck, send new items — or save an `.apkg`.
 5. Saved items link back to their page: *Open source page* jumps there and highlights the bubble.
+
+### Double-page spreads
+
+Some releases split one wide drawing into two page files. JunkoManga checks each pair of neighbouring pages in the background (it compares the artwork along the shared edge; page numbers being odd or even plays no part) and caches the result:
+
+- **Sure matches** are joined: both halves show as one image, first page on the right for right-to-left books, with no gap. One page turn moves past both, zoom and pan move them together, and OCR, lookups and saving work on either half.
+- **Likely matches** show a bar under the page: *Show as spread* or *Not a spread*.
+- **Landscape pages** (already a full spread) are always shown on their own.
+
+To fix a pairing, use the **spread button** in the reader toolbar (link with next/previous page, unlink, swap sides, reset to automatic detection, trim the inner edges or line the halves up vertically), right-click a **thumbnail**, or Ctrl-click two neighbouring thumbnails and choose *Combine pages*. Your choices override detection and survive restarts. Turn detection off in **Settings › Reading › Detect split double-page spreads**.
+
+Saving a sentence from a spread offers a *Full spread* context image and crops that cross the seam; the sentence still records the page the bubble is on.
 
 ### Keyboard shortcuts (change them in Settings)
 

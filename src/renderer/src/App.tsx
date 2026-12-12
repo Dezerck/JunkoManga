@@ -5,7 +5,7 @@ import { emitAction, keyCombo, useStore } from './store'
 import { cx, IconButton, Progress } from './ui'
 import { DEFAULT_SHORTCUTS, type ShortcutAction } from '../../shared/settings'
 import type { OcrQueueState } from '../../shared/types'
-import { Library } from './views/Library'
+import { Library, closeSeries } from './views/Library'
 import { ContinueReading } from './views/ContinueReading'
 import { Reader } from './views/Reader'
 import { VocabView } from './views/Vocab'
@@ -244,7 +244,7 @@ export function App() {
                 {NAV.map((n) => (
                   <button
                     key={n.id}
-                    onClick={() => st.go(n.id)}
+                    onClick={() => (n.id === 'library' && view === 'library' ? closeSeries() : st.go(n.id))}
                     aria-current={view === n.id}
                     className={cx(
                       'mx-2 flex w-[calc(100%-1rem)] items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',

@@ -1,3 +1,4 @@
+import type { SpreadSource } from './spread'
 // Types shared by main, preload and renderer. Keep plain JSON-serializable shapes (they cross IPC).
 
 export interface Series {
@@ -193,7 +194,7 @@ export interface SavedSentence {
   seriesTitle: string
   volumeNumber: number | null
   pageNumber: number | null
-  crop: Rect | null
+  crop: (Rect & { spread?: SpreadSource }) | null // spread: the crop spans a two-page spread (pages left to right)
   image: string | null
   tags: string[]
   ankiNoteId: number | null

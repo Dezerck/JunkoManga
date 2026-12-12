@@ -178,6 +178,12 @@ export function SettingsView() {
                 </Field>
               </div>
               <Toggle label="Show the first page alone in two-page mode" checked={s.doublePageCoverAlone} onChange={(v) => set({ doublePageCoverAlone: v })} />
+              <Toggle
+                label="Detect split double-page spreads"
+                hint="Joins two pages whose artwork continues across the seam. Uncertain matches are only suggested; your own links and unlinks always win. Display only — files are never changed."
+                checked={s.autoSpreads}
+                onChange={(v) => set({ autoSpreads: v })}
+              />
               <Toggle label="Show OCR text regions on hover" hint="Regions stay invisible until you point at them" checked={s.showOcrOverlay} onChange={(v) => set({ showOcrOverlay: v })} />
               <Toggle label="Underline words already in your vocabulary" checked={s.highlightSavedWords} onChange={(v) => set({ highlightSavedWords: v })} />
               <Toggle label="Hover dictionary" hint="Show a short meaning when the pointer rests on a word" checked={s.hoverDictionary} onChange={(v) => set({ hoverDictionary: v })} />

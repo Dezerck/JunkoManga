@@ -1,33 +1,29 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
+import * as CM from '@radix-ui/react-context-menu'
 import {
-  ArrowLeft, ArrowLeftRight, Bookmark, Expand, Eye, EyeOff, GalleryHorizontal, Maximize, Minus, Plus, ScanText, SquareDashedMousePointer, ZoomIn
+  ArrowLeft, ArrowLeftRight, Bookmark, Columns2, Expand, Eye, EyeOff, GalleryHorizontal, Link2, Maximize, Minus, Plus, RotateCcw, ScanText, SquareDashedMousePointer, Unlink, ZoomIn
 } from 'lucide-react'
 import { api, on, pageUrl, thumbUrl } from '../api'
 import { attempt, onAction, regionText, useStore } from '../store'
-import { Badge, cx, IconButton, Input, Select } from '../ui'
+import { Badge, Button, cx, IconButton, Input, Select } from '../ui'
 import { PageView, type RegionAction } from '../components/PageView'
 import { RegionCard } from '../components/RegionCard'
+import { detectSpreads } from '../spreads'
+import {
+  buildUnits, isLandscape, resolveSpreads, spreadLayout, type LayoutPart, type SeamAdjust, type SpreadAction, type SpreadLink, type SpreadRow, type Unit
+} from '../../../shared/spread'
 import type { OcrRegion, Page, Rect, Volume } from '../../../shared/types'
 
 const MIN_Z = 0.25
 const MAX_Z = 6
-
-/** Groups page indices into what is shown at once: single pages, or two-page spreads (covers/landscape alone). */
-export function buildSpreads(pages: Page[], mode: 'single' | 'double' | 'vertical', coverAlone: boolean, shift: boolean): number[][] {
-  if (mode !== 'double') return pages.map((_, i) => [i])
-  const out: number[][] = []
-  const wide = (p: Page): boolean => !!p.width && !!p.height && p.width > p.height
-  let i = 0
-  if (shift && pages.length) out.push([i++])
-  while (i < pages.length) {
-    const p = pages[i]
-    const next = pages[i + 1]
-    if ((coverAlone && (p.isCover || i === 0) && !shift) || wide(p) || !next || wide(next)) out.push([i++])
-    else (out.push([i, i + 1]), (i += 2))
-  }
-  return out
+const aspectOf = (p: Page): number => (p.width && p.height ? p.width / p.height : 0.7)
+/** Pages of a unit from left to right: right-to-left reading puts the first page on the right (unless swapped). */
+const leftToRight = (u: Unit, pages: Page[], rtl: boolean): Page[] => {
+  const ps = u.pages.map((i) => pages[i]).filter(Boolean)
+  return rtl !== !!u.link?.swapped ? ps.reverse() : ps
 }
+const pct = (v: number | null | undefined): string => `${Math.round((v ?? 0) * 100)}%`
 
 export function Reader() {
   const { reader, settings, updateSettings, toast, selectRegion } = useStore()
@@ -48,10 +44,14 @@ export function Reader() {
   const [ocrReady, setOcrReady] = useState(false)
   const [flashId, setFlashId] = useState<number | undefined>(reader?.highlightRegionId)
   const [jump, setJump] = useState('')
+  const [spreadRows, setSpreadRows] = useState<SpreadRow[]>([])
+  const [detecting, setDetecting] = useState<{ done: number; total: number } | null>(null)
+  const [spreadPanel, setSpreadPanel] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const vscroll = useRef<HTMLDivElement>(null)
   const turned = useRef(0)
   const lastInput = useRef(Date.now())
+  const seamTimer = useRef(0)
   const mode = settings.readingMode
   const rtl = settings.readingDirection === 'rtl'
 
@@ -60,8 +60,9 @@ export function Reader() {
     if (!reader) return
     let live = true
     void (async () => {
-      const [v, p, st] = await Promise.all([api('library.volume', reader.volumeId), api('library.pages', reader.volumeId), api('setup.status')])
+      const [v, p, st, sr] = await Promise.all([api('library.volume', reader.volumeId), api('library.pages', reader.volumeId), api('setup.status'), api('spreads.list', reader.volumeId)])
       if (!live) return
+      setSpreadRows(sr)
       const s = (await api('library.series')).find((x) => x.id === v.seriesId)
       setVolume(v)
       setPages(p)
@@ -100,11 +101,39 @@ export function Reader() {
     return () => ro.disconnect()
   }, [mode])
 
-  const spreads = useMemo(() => buildSpreads(pages, mode, settings.doublePageCoverAlone, shift), [pages, mode, settings.doublePageCoverAlone, shift])
-  const spreadIdx = Math.max(0, spreads.findIndex((s) => s.includes(idx)))
-  const spread = spreads[spreadIdx] ?? []
-  const visible = mode === 'vertical' ? [idx] : spread
+  // Spread links: manual decisions first, then confident detections; uncertain ones become suggestions.
+  const { links, suggestions } = useMemo(() => resolveSpreads(spreadRows, settings.autoSpreads), [spreadRows, settings.autoSpreads])
+  const units = useMemo(() => buildUnits(pages, mode, settings.doublePageCoverAlone, shift, links), [pages, mode, settings.doublePageCoverAlone, shift, links])
+  const unitIdx = Math.max(0, units.findIndex((u) => u.pages.includes(idx)))
+  const unit: Unit = units[unitIdx] ?? { pages: [] }
+  const visible = unit.pages
+  const visibleKey = visible.join(',')
+  const unitKey = `${visibleKey}:${unit.link ? `${unit.link.swapped}:${unit.link.seam?.trim ?? 0}:${unit.link.seam?.offsetY ?? 0}` : ''}`
   const page = pages[idx]
+  const ordered = useMemo(() => leftToRight(unit, pages, rtl), [unitKey, pages, rtl])
+  const lay = useMemo(() => spreadLayout(ordered.map((p) => ({ pageId: p.id, aspect: aspectOf(p) })), unit.link?.seam), [ordered, unitKey])
+
+  // Detect split spreads in the background (cached per page pair in the database).
+  useEffect(() => {
+    if (!volume || volume.missing || pages.length < 2 || !settings.autoSpreads) return
+    const signal = { cancelled: false }
+    detectSpreads(pages, rtl, idx, signal, (rows, done, total) => {
+      setSpreadRows(rows)
+      setDetecting(total && done < total ? { done, total } : null)
+    }).catch(() => setDetecting(null)) // unreadable pages simply stay unpaired
+    return () => {
+      signal.cancelled = true
+      setDetecting(null)
+    }
+  }, [volume?.id, pages.length, settings.autoSpreads, rtl])
+
+  // What the dialogs crop from: the visible pages, and the composed spread when they are one.
+  useEffect(() => {
+    if (!volume || !page) return
+    useStore.setState({
+      ctx: { volume, seriesTitle, page, visible: visible.map((i) => pages[i]).filter(Boolean), spread: unit.link && ordered.length === 2 ? { pages: ordered.map((p) => ({ id: p.id, aspect: aspectOf(p) })), seam: unit.link.seam } : null }
+    })
+  }, [volume, seriesTitle, page, unitKey, ordered])
 
   const loadRegions = useCallback(async (pageId: number) => {
     const r = await api('ocr.regions', pageId)
@@ -114,7 +143,6 @@ export function Reader() {
   // On page change: save progress, context, regions, OCR on demand + prefetch, preload images.
   useEffect(() => {
     if (!volume || !page) return
-    useStore.setState({ ctx: { volume, seriesTitle, page } })
     const t = window.setTimeout(() => void api('library.progress', volume.id, idx, page.id), 400)
     const ids = visible.map((i) => pages[i]?.id).filter(Boolean) as number[]
     ids.forEach((id) => void loadRegions(id))
@@ -129,7 +157,7 @@ export function Reader() {
       if (pages[i]) new Image().src = pageUrl(pages[i].id)
     }
     return () => window.clearTimeout(t)
-  }, [idx, volume, pages.length, ocrReady, spreadIdx])
+  }, [idx, volume, pages.length, ocrReady, visibleKey])
 
   // Live OCR results.
   useEffect(
@@ -166,36 +194,36 @@ export function Reader() {
       setIdx(n)
       setEditing(false)
       selectRegion(null)
-      if (mode === 'vertical') vscroll.current?.querySelector(`[data-idx="${n}"]`)?.scrollIntoView({ block: 'start' })
+      const row = units.find((u) => u.pages.includes(n))?.pages[0] ?? n
+      if (mode === 'vertical') vscroll.current?.querySelector(`[data-idx="${row}"]`)?.scrollIntoView({ block: 'start' })
       else setPan({ x: 0, y: 0 })
     },
-    [pages.length, idx, mode]
+    [pages.length, idx, mode, units]
   )
+  // One step moves past a whole unit, so neither half of a spread is shown twice.
   const step = useCallback(
     (d: 1 | -1) => {
-      if (mode === 'vertical') return goTo(idx + d)
-      const s = spreads[spreadIdx + d]
-      if (s) goTo(s[0])
+      const s = units[unitIdx + d]
+      if (s) goTo(s.pages[0])
       else if (d === 1 && pages.length) toast('info', 'End of volume')
     },
-    [mode, spreads, spreadIdx, goTo, idx, pages.length]
+    [units, unitIdx, goTo, pages.length]
   )
 
-  // Display geometry for paged modes.
+  // Display geometry for paged modes: h is the pixel height of one page; the unit (spread) is lay.width × lay.height pages.
   const geo = useMemo(() => {
-    const ps = spread.map((i) => pages[i]).filter(Boolean)
-    const asp = ps.map((p) => (p.width && p.height ? p.width / p.height : 0.7))
-    const sum = asp.reduce((a, b) => a + b, 0) || 0.7
+    const lw = lay.width || 0.7
+    const lh = lay.height || 1
     const cw = size.w - 16
     const ch = size.h - 16
-    const h = settings.fitMode === 'width' ? cw / sum : settings.fitMode === 'height' ? ch : Math.min(ch, cw / sum)
-    return { h, widths: asp.map((a) => a * h), total: sum * h }
-  }, [spread, pages, size, settings.fitMode])
+    const h = settings.fitMode === 'width' ? cw / lw : settings.fitMode === 'height' ? ch / lh : Math.min(ch / lh, cw / lw)
+    return { h, total: lw * h, height: lh * h }
+  }, [lay, size, settings.fitMode])
 
   const clampPan = useCallback(
     (p: { x: number; y: number }, z: number) => {
       const mx = Math.max(0, (geo.total * z - size.w) / 2)
-      const my = Math.max(0, (geo.h * z - size.h) / 2)
+      const my = Math.max(0, (geo.height * z - size.h) / 2)
       return { x: Math.max(-mx, Math.min(mx, p.x)), y: Math.max(-my, Math.min(my, p.y)) }
     },
     [geo, size]
@@ -203,7 +231,7 @@ export function Reader() {
   // New page in fit-width: start at the top.
   useEffect(() => {
     if (mode !== 'vertical') setPan(clampPan({ x: 0, y: 1e6 }, zoom))
-  }, [spreadIdx, settings.fitMode])
+  }, [visibleKey, settings.fitMode])
 
   const zoomAt = useCallback(
     (factor: number, cx?: number, cy?: number) => {
@@ -306,6 +334,7 @@ export function Reader() {
           case 'selectRegion':
             return setDrawing((d) => !d)
           case 'dismiss':
+            if (spreadPanel) return setSpreadPanel(false)
             if (drawing) return setDrawing(false)
             if (editing) return setEditing(false)
             return s.selectRegion(null)
@@ -317,7 +346,7 @@ export function Reader() {
             return resetView()
         }
       }),
-    [step, rtl, mode, zoom, pan, size, page, drawing, editing, zoomAt, resetView, clampPan]
+    [step, rtl, mode, zoom, pan, size, page, drawing, editing, zoomAt, resetView, clampPan, spreadPanel]
   )
 
   // Vertical mode: track the page in view.
@@ -332,7 +361,7 @@ export function Reader() {
     )
     vscroll.current.querySelectorAll('[data-idx]').forEach((el) => io.observe(el))
     return () => io.disconnect()
-  }, [mode, pages.length])
+  }, [mode, pages.length, units])
   useEffect(() => {
     if (mode === 'vertical' && pages.length) vscroll.current?.querySelector(`[data-idx="${idx}"]`)?.scrollIntoView({ block: 'start' })
   }, [mode, pages.length > 0])
@@ -367,6 +396,33 @@ export function Reader() {
     />
   )
   const vWidth = Math.min(size.w - 32, settings.fitMode === 'width' ? size.w - 32 : 900) * zoom
+  /** One page of a unit, clipped to its visible slice (seam trim). The page and its OCR layer keep their full size. */
+  const renderPart = (p: Page, part: LayoutPart, h: number, joined: boolean, k: number, lazy = false) => (
+    <div key={p.id} className="absolute overflow-hidden" style={{ left: part.x * h - (joined && k > 0 ? 0.5 : 0), top: part.y * h, width: part.w * h + (joined && k > 0 ? 0.5 : 0), height: h }}>
+      <div style={{ marginLeft: -part.clipX0 * part.aspect * h }}>{pageProps(p, part.aspect * h, h, lazy)}</div>
+    </div>
+  )
+
+  // Spread controls act on concrete page pairs.
+  const pairRow = (a: Page, b: Page): SpreadRow | undefined => spreadRows.find((r) => r.firstPageId === a.id && r.secondPageId === b.id)
+  const spreadDo = async (a: Page | undefined, b: Page | undefined, action: SpreadAction, done?: string): Promise<void> => {
+    if (!a || !b) return
+    const rows = await attempt(() => api('spreads.set', volume.id, a.id, b.id, action), done)
+    if (rows) setSpreadRows(rows)
+  }
+  const setSeam = (l: SpreadLink, seam: SeamAdjust): void => {
+    setSpreadRows((rows) => rows.map((r) => (r.firstPageId === l.firstPageId && r.secondPageId === l.secondPageId ? { ...r, seam } : r)))
+    window.clearTimeout(seamTimer.current)
+    seamTimer.current = window.setTimeout(() => void api('spreads.set', volume.id, l.firstPageId, l.secondPageId, { kind: 'seam', seam }), 250)
+  }
+  const first = pages[visible[0]]
+  const last = pages[visible[visible.length - 1]]
+  const linkOf = (i: number): SpreadLink | undefined => units.find((u) => u.pages.includes(i))?.link
+  const suggestion = visible
+    .flatMap((i) => [pages[i - 1], pages[i]])
+    .map((p) => p && suggestions.get(p.id))
+    .find((r) => r && visible.some((i) => pages[i].id === r.firstPageId || pages[i].id === r.secondPageId))
+  const pageNo = (id: number): number => (pages.find((p) => p.id === id)?.idx ?? 0) + 1
 
   return (
     <div className="flex h-full flex-col" style={{ background: 'var(--reader-bg)' }}>
@@ -385,6 +441,7 @@ export function Reader() {
               const n = Number(jump)
               if (n >= 1) goTo(n - 1)
               setJump('')
+              ;(document.activeElement as HTMLElement | null)?.blur() // so arrow keys turn pages again
             }}
           >
             <Input aria-label="Jump to page" className="h-7 text-center" style={{ width: 56 }} placeholder={String(idx + 1)} value={jump} onChange={(e) => setJump(e.target.value.replace(/\D/g, ''))} />/ {pages.length}
@@ -408,6 +465,26 @@ export function Reader() {
               <Expand size={15} />
             </IconButton>
           )}
+          <div className="relative">
+            <IconButton label="Double-page spread" active={spreadPanel || !!unit.link} aria-expanded={spreadPanel} onClick={() => setSpreadPanel((o) => !o)}>
+              <Columns2 size={15} />
+            </IconButton>
+            {spreadPanel && (
+              <SpreadPanel
+                pages={pages}
+                unit={unit}
+                first={first}
+                last={last}
+                pairRow={pairRow}
+                detecting={detecting}
+                autoSpreads={settings.autoSpreads}
+                onAuto={(v) => updateSettings({ autoSpreads: v })}
+                onAct={spreadDo}
+                onSeam={setSeam}
+                onClose={() => setSpreadPanel(false)}
+              />
+            )}
+          </div>
           <span className="mx-1 h-5 w-px bg-line" />
           <IconButton label="Zoom out (Ctrl -)" onClick={() => zoomAt(1 / 1.2)}>
             <Minus size={15} />
@@ -456,11 +533,14 @@ export function Reader() {
           onWheel={(e) => e.ctrlKey && zoomAt(e.deltaY < 0 ? 1.1 : 1 / 1.1)}
         >
           <div className="flex flex-col items-center gap-2 py-4">
-            {pages.map((p, i) => {
-              const h = vWidth / (p.width && p.height ? p.width / p.height : 0.7)
+            {units.map((u) => {
+              const ord = leftToRight(u, pages, rtl)
+              const l = spreadLayout(ord.map((p) => ({ pageId: p.id, aspect: aspectOf(p) })), u.link?.seam)
+              // A spread keeps the page height of single pages when it fits, otherwise it shrinks to the window width.
+              const h = Math.min(vWidth / aspectOf(ord[0]), Math.max(vWidth, (size.w - 32) * zoom) / l.width)
               return (
-                <div key={p.id} data-idx={i}>
-                  {pageProps(p, vWidth, h, Math.abs(i - idx) > 2)}
+                <div key={ord[0].id} data-idx={u.pages[0]} className="relative shrink-0" style={{ width: l.width * h, height: l.height * h }}>
+                  {l.parts.map((part, k) => renderPart(ord[k], part, h, !!u.link, k, Math.abs(u.pages[0] - idx) > 2))}
                 </div>
               )
             })}
@@ -469,7 +549,7 @@ export function Reader() {
       ) : (
         <div
           ref={box}
-          className={cx('relative min-h-0 flex-1 overflow-hidden', zoom > 1 || geo.h > size.h ? 'cursor-grab active:cursor-grabbing' : '')}
+          className={cx('relative min-h-0 flex-1 overflow-hidden', zoom > 1 || geo.height > size.h ? 'cursor-grab active:cursor-grabbing' : '')}
           onWheel={(e) => {
             if (useStore.getState().settings.wheelAction === 'page' && !e.ctrlKey) {
               if (Math.abs(e.deltaY) > 20) step(e.deltaY > 0 ? 1 : -1)
@@ -498,9 +578,28 @@ export function Reader() {
             window.addEventListener('pointerup', up)
           }}
         >
-          <div className="absolute left-1/2 top-1/2 flex items-center" style={{ transform: `translate(-50%, -50%) translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, flexDirection: rtl ? 'row-reverse' : 'row' }}>
-            {spread.map((i, k) => pageProps(pages[i], geo.widths[k], geo.h))}
+          <div
+            className="absolute left-1/2 top-1/2"
+            data-unit={visibleKey}
+            data-spread={unit.link ? unit.link.source : undefined}
+            style={{ width: geo.total, height: geo.height, transform: `translate(-50%, -50%) translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
+          >
+            {lay.parts.map((part, k) => renderPart(ordered[k], part, geo.h, !!unit.link, k))}
           </div>
+          {suggestion && (
+            <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line bg-raised/95 px-3 py-1.5 text-xs shadow-lg" onPointerDown={(e) => e.stopPropagation()} role="status">
+              <Columns2 size={14} className="text-accent" />
+              <span>
+                Pages {pageNo(suggestion.firstPageId)}–{pageNo(suggestion.secondPageId)} look like one double-page spread ({pct(suggestion.autoConfidence)} match)
+              </span>
+              <Button size="sm" variant="primary" onClick={() => spreadDo(pages.find((p) => p.id === suggestion.firstPageId), pages.find((p) => p.id === suggestion.secondPageId), { kind: 'link' }, 'Shown as one spread')}>
+                Show as spread
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => spreadDo(pages.find((p) => p.id === suggestion.firstPageId), pages.find((p) => p.id === suggestion.secondPageId), { kind: 'unlink' })}>
+                Not a spread
+              </Button>
+            </div>
+          )}
           {status !== 'done' && status !== 'none' && (
             <div className="absolute bottom-3 left-3">
               <Badge tone={status === 'error' ? 'danger' : 'accent'}>{status === 'error' ? `OCR failed: ${page.ocrError?.slice(0, 80)}` : status === 'running' ? 'Recognising text…' : 'Queued for OCR'}</Badge>
@@ -522,7 +621,7 @@ export function Reader() {
       {region && visible.some((i) => pages[i]?.id === region.pageId) && (
         <RegionCard
           region={region}
-          layoutKey={`${zoom}:${pan.x}:${pan.y}:${size.w}:${size.h}:${idx}`}
+          layoutKey={`${zoom}:${pan.x}:${pan.y}:${size.w}:${size.h}:${idx}:${unitKey}`}
           onAction={regionAction}
           editing={editing}
           setEditing={setEditing}
@@ -537,12 +636,13 @@ export function Reader() {
         />
       )}
 
-      {thumbs && <Thumbs pages={pages} current={idx} rtl={rtl} onPick={goTo} />}
+      {thumbs && <Thumbs pages={pages} current={idx} rtl={rtl} onPick={goTo} linkOf={linkOf} pairRow={pairRow} onAct={spreadDo} />}
       {!focusMode && (
         <div className="flex h-9 shrink-0 items-center gap-3 border-t border-line bg-surface px-4">
-          <span className="w-16 text-xs tabular-nums text-muted">
-            {idx + 1} / {pages.length}
+          <span className="w-20 text-xs tabular-nums text-muted" aria-label="Current page">
+            {visible.length > 1 ? `${visible[0] + 1}–${visible[visible.length - 1] + 1}` : idx + 1} / {pages.length}
           </span>
+          {detecting && <span className="text-[11px] text-muted">Checking for double-page spreads… {Math.round((detecting.done / detecting.total) * 100)}%</span>}
           <input aria-label="Page slider" type="range" min={0} max={pages.length - 1} value={idx} onChange={(e) => goTo(Number(e.target.value))} className="flex-1 accent-[var(--accent)]" style={{ direction: rtl ? 'rtl' : 'ltr' }} />
         </div>
       )}
@@ -555,31 +655,191 @@ export function Reader() {
   )
 }
 
-function Thumbs({ pages, current, rtl, onPick }: { pages: Page[]; current: number; rtl: boolean; onPick: (i: number) => void }) {
+type SpreadDo = (a: Page | undefined, b: Page | undefined, action: SpreadAction, done?: string) => Promise<void>
+
+/** Spread controls for the pages on screen: link, unlink, swap, reset, seam correction and the auto-detect switch. */
+function SpreadPanel(props: {
+  pages: Page[]
+  unit: Unit
+  first?: Page
+  last?: Page
+  pairRow: (a: Page, b: Page) => SpreadRow | undefined
+  detecting: { done: number; total: number } | null
+  autoSpreads: boolean
+  onAuto: (v: boolean) => void
+  onAct: SpreadDo
+  onSeam: (l: SpreadLink, s: SeamAdjust) => void
+  onClose: () => void
+}) {
+  const { pages, unit, first, last, pairRow, onAct } = props
+  if (!first || !last) return null
+  const link = unit.link
+  const a = link ? pages.find((p) => p.id === link.firstPageId) : undefined
+  const b = link ? pages.find((p) => p.id === link.secondPageId) : undefined
+  const prev = pages[first.idx - 1]
+  const next = pages[last.idx + 1]
+  const pair = unit.pages.length === 2 && !link ? ([pages[unit.pages[0]], pages[unit.pages[1]]] as const) : null
+  // Reset applies to every manual decision touching the pages on screen.
+  const manual = [[prev, first], ...(pair ? [pair] : []), [last, next], ...(a && b ? [[a, b]] : [])]
+    .filter((x): x is [Page, Page] => !!x[0] && !!x[1])
+    .filter(([x, y]) => {
+      const r = pairRow(x, y)
+      return !!r && (r.manual != null || r.swapped || !!r.seam)
+    })
+  const seam = link?.seam ?? { trim: 0, offsetY: 0 }
+  const status = link
+    ? `Pages ${a!.idx + 1}–${b!.idx + 1} are shown as one spread (${link.source === 'manual' ? 'linked by you' : `detected, ${pct(link.autoConfidence)} match`}).`
+    : isLandscape(first) && unit.pages.length === 1
+      ? `Page ${first.idx + 1} is already a two-page image, so it is shown on its own.`
+      : unit.pages.length === 2
+        ? `Pages ${first.idx + 1} and ${last.idx + 1} are shown side by side, not joined.`
+        : `Page ${first.idx + 1} is shown on its own.`
+  return (
+    <>
+      <div className="fixed inset-0 z-30" onClick={props.onClose} />
+      <div role="dialog" aria-label="Double-page spread" onKeyDown={(e) => e.key === 'Escape' && props.onClose()} className="absolute right-0 top-9 z-40 w-80 space-y-3 rounded-lg border border-line bg-raised p-3 text-xs shadow-xl fade-in">
+        <div className="text-[13px] font-semibold">Double-page spread</div>
+        <p className="text-muted">{status}</p>
+        <div className="grid grid-cols-2 gap-1.5">
+          {pair && (
+            <Button size="sm" variant="primary" className="col-span-2" onClick={() => onAct(pair[0], pair[1], { kind: 'link' }, 'Joined into one spread')}>
+              <Link2 size={13} /> Join pages {pair[0].idx + 1}–{pair[1].idx + 1}
+            </Button>
+          )}
+          <Button size="sm" disabled={!next} onClick={() => onAct(last, next, { kind: 'link' }, `Linked pages ${last.idx + 1}–${last.idx + 2}`)}>
+            <Link2 size={13} /> Link with next page
+          </Button>
+          <Button size="sm" disabled={!prev} onClick={() => onAct(prev, first, { kind: 'link' }, `Linked pages ${first.idx}–${first.idx + 1}`)}>
+            <Link2 size={13} /> Link with previous
+          </Button>
+          <Button size="sm" disabled={!link} onClick={() => onAct(a, b, { kind: 'unlink' }, 'Spread unlinked')}>
+            <Unlink size={13} /> Unlink spread
+          </Button>
+          <Button size="sm" disabled={!link} onClick={() => onAct(a, b, { kind: 'swap' })}>
+            <ArrowLeftRight size={13} /> Swap sides
+          </Button>
+          <Button size="sm" className="col-span-2" disabled={!manual.length} onClick={async () => {
+            for (const [x, y] of manual) await onAct(x, y, { kind: 'reset' })
+            useStore.getState().toast('ok', 'Back to automatic detection')
+          }}>
+            <RotateCcw size={13} /> Reset to automatic detection
+          </Button>
+        </div>
+        {link && (
+          <div className="space-y-2 border-t border-line pt-2">
+            <div className="font-medium">Seam adjustment <span className="font-normal text-muted">(display only — files are not changed)</span></div>
+            <label className="flex items-center gap-2">
+              <span className="w-24 shrink-0">Trim inner edges</span>
+              <input type="range" aria-label="Trim inner edges" min={0} max={0.08} step={0.001} value={seam.trim} onChange={(e) => props.onSeam(link, { ...seam, trim: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
+              <span className="w-10 text-right tabular-nums">{(seam.trim * 100).toFixed(1)}%</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="w-24 shrink-0">Vertical align</span>
+              <input type="range" aria-label="Vertical alignment" min={-0.05} max={0.05} step={0.001} value={seam.offsetY} onChange={(e) => props.onSeam(link, { ...seam, offsetY: Number(e.target.value) })} className="flex-1 accent-[var(--accent)]" />
+              <span className="w-10 text-right tabular-nums">{(seam.offsetY * 100).toFixed(1)}%</span>
+            </label>
+            {(seam.trim !== 0 || seam.offsetY !== 0) && (
+              <Button size="sm" variant="ghost" onClick={() => props.onSeam(link, { trim: 0, offsetY: 0 })}>
+                Reset seam
+              </Button>
+            )}
+          </div>
+        )}
+        <label className="flex items-center gap-2 border-t border-line pt-2">
+          <input type="checkbox" checked={props.autoSpreads} onChange={(e) => props.onAuto(e.target.checked)} />
+          Detect split spreads automatically
+          {props.detecting && <span className="ml-auto text-muted">{Math.round((props.detecting.done / props.detecting.total) * 100)}%</span>}
+        </label>
+      </div>
+    </>
+  )
+}
+
+function Thumbs({ pages, current, rtl, onPick, linkOf, pairRow, onAct }: {
+  pages: Page[]
+  current: number
+  rtl: boolean
+  onPick: (i: number) => void
+  linkOf: (i: number) => SpreadLink | undefined
+  pairRow: (a: Page, b: Page) => SpreadRow | undefined
+  onAct: SpreadDo
+}) {
   const ref = useRef<HTMLDivElement>(null)
+  const [sel, setSel] = useState<number[]>([])
   const n = pages.length
   const at = (k: number): number => (rtl ? n - 1 - k : k) // visual slot -> page index
   const v = useVirtualizer({ count: n, horizontal: true, getScrollElement: () => ref.current, estimateSize: () => 76, overscan: 6 })
   useEffect(() => v.scrollToIndex(at(current), { align: 'center' }), [current])
+  const pairSel = sel.length === 2 && Math.abs(sel[0] - sel[1]) === 1 ? ([Math.min(...sel), Math.max(...sel)] as const) : null
   return (
-    <div ref={ref} className="h-28 shrink-0 overflow-x-auto overflow-y-hidden border-t border-line bg-surface">
-      <div className="relative h-full" style={{ width: v.getTotalSize() }}>
-        {v.getVirtualItems().map((it) => {
-          const i = at(it.index)
-          return (
-            <button
-              key={it.key}
-              onClick={() => onPick(i)}
-              className={cx('absolute top-2 flex h-24 w-[68px] flex-col items-center gap-0.5 rounded p-0.5', i === current ? 'bg-accent/25' : 'hover:bg-hover')}
-              style={{ left: it.start + 4 }}
-              aria-label={`Page ${i + 1}`}
-            >
-              <img src={thumbUrl(pages[i].id)} loading="lazy" alt="" className="h-[80px] w-full rounded-sm object-cover" />
-              <span className="text-[10px] text-muted">{i + 1}</span>
-            </button>
-          )
-        })}
+    <div className="relative shrink-0 border-t border-line bg-surface">
+      <div ref={ref} className="h-28 overflow-x-auto overflow-y-hidden">
+        <div className="relative h-full" style={{ width: v.getTotalSize() }}>
+          {v.getVirtualItems().map((it) => {
+            const i = at(it.index)
+            const p = pages[i]
+            const link = linkOf(i)
+            // The partner page sits in the neighbouring slot: extend the bar across the gap towards it.
+            const partnerRight = link && (pages[i].id === link.firstPageId) !== rtl
+            const manualHere = [[pages[i - 1], p], [p, pages[i + 1]]].some(([x, y]) => x && y && pairRow(x, y)?.manual != null)
+            return (
+              <CM.Root key={it.key}>
+                <CM.Trigger asChild>
+                  <button
+                    onClick={(e) => {
+                      if (e.ctrlKey || e.metaKey || e.shiftKey) return setSel((s) => (s.includes(i) ? s.filter((x) => x !== i) : [...s, i].slice(-2)))
+                      setSel([])
+                      onPick(i)
+                    }}
+                    className={cx('absolute top-2 flex h-24 w-[68px] flex-col items-center gap-0.5 rounded p-0.5', i === current ? 'bg-accent/25' : 'hover:bg-hover', sel.includes(i) && 'ring-2 ring-accent')}
+                    style={{ left: it.start + 4 }}
+                    aria-label={`Page ${i + 1}${link ? ', part of a double-page spread' : ''}`}
+                    aria-pressed={sel.includes(i) || undefined}
+                    data-thumb={i}
+                  >
+                    <img src={thumbUrl(p.id)} loading="lazy" alt="" className="h-[80px] w-full rounded-sm object-cover" />
+                    <span className="text-[10px] text-muted">{i + 1}</span>
+                    {link && <span className={cx('absolute bottom-0 h-[3px] rounded-full', link.source === 'manual' ? 'bg-accent' : 'bg-accent/60')} style={partnerRight ? { left: 2, right: -6 } : { left: -6, right: 2 }} />}
+                  </button>
+                </CM.Trigger>
+                <CM.Portal>
+                  <CM.Content className="z-[80] min-w-52 rounded-lg border border-line bg-raised p-1 text-[13px] shadow-xl fade-in">
+                    {(
+                      [
+                        ['Link with next page', !!pages[i + 1], () => onAct(p, pages[i + 1], { kind: 'link' }, `Linked pages ${i + 1}–${i + 2}`)],
+                        ['Link with previous page', !!pages[i - 1], () => onAct(pages[i - 1], p, { kind: 'link' }, `Linked pages ${i}–${i + 1}`)],
+                        ['Unlink spread', !!link, () => link && onAct(pages.find((x) => x.id === link.firstPageId), pages.find((x) => x.id === link.secondPageId), { kind: 'unlink' }, 'Spread unlinked')],
+                        ['Swap spread sides', !!link, () => link && onAct(pages.find((x) => x.id === link.firstPageId), pages.find((x) => x.id === link.secondPageId), { kind: 'swap' })],
+                        ['Reset to automatic detection', manualHere, async () => {
+                          for (const [x, y] of [[pages[i - 1], p], [p, pages[i + 1]]]) if (x && y && pairRow(x, y)?.manual != null) await onAct(x, y, { kind: 'reset' })
+                        }]
+                      ] as [string, boolean, () => void][]
+                    ).map(([label, enabled, run]) => (
+                      <CM.Item key={label} disabled={!enabled} onSelect={run} className="cursor-pointer rounded px-2.5 py-1.5 outline-none data-[disabled]:cursor-default data-[disabled]:opacity-40 data-[highlighted]:bg-hover">
+                        {label}
+                      </CM.Item>
+                    ))}
+                  </CM.Content>
+                </CM.Portal>
+              </CM.Root>
+            )
+          })}
+        </div>
       </div>
+      {sel.length > 0 && (
+        <div className="absolute right-2 top-2 flex items-center gap-1.5 rounded-md border border-line bg-raised px-2 py-1 text-xs shadow-lg">
+          {pairSel ? (
+            <Button size="sm" variant="primary" onClick={async () => (await onAct(pages[pairSel[0]], pages[pairSel[1]], { kind: 'link' }, `Combined pages ${pairSel[0] + 1}–${pairSel[1] + 1}`), setSel([]))}>
+              <Link2 size={13} /> Combine pages {pairSel[0] + 1}–{pairSel[1] + 1}
+            </Button>
+          ) : (
+            <span className="text-muted">Ctrl-click two neighbouring pages to combine them</span>
+          )}
+          <IconButton label="Clear selection" className="h-6 w-6" onClick={() => setSel([])}>
+            ×
+          </IconButton>
+        </div>
+      )}
     </div>
   )
 }

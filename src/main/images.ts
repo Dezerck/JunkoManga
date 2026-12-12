@@ -8,6 +8,7 @@ import AdmZip from 'adm-zip'
 import { mediaDir, thumbDir, tmpDir } from './db'
 import { pageLocation } from './library'
 import type { Rect } from '../shared/types'
+import { spreadLayout, type SpreadSource } from '../shared/spread'
 
 export const SCHEME = 'junko'
 
@@ -114,12 +115,48 @@ export async function saveCrop(pageId: number, rect: Rect, quality: number, maxW
   const w = Math.min(W - x, Math.round(rect.w * W))
   const h = Math.min(H - y, Math.round(rect.h * H))
   if (w < 8 || h < 8) throw new Error('The crop is too small')
-  let out = img.crop({ x, y, width: w, height: h })
-  if (w > maxWidth) out = out.resize({ width: maxWidth, quality: 'best' })
+  return writeContext(img.crop({ x, y, width: w, height: h }), quality, maxWidth)
+}
+
+async function writeContext(img: Electron.NativeImage, quality: number, maxWidth: number): Promise<string> {
+  const out = img.getSize().width > maxWidth ? img.resize({ width: maxWidth, quality: 'best' }) : img
   const rel = `context/${randomUUID()}.jpg`
   await mkdir(join(mediaDir, 'context'), { recursive: true })
   await writeFile(join(mediaDir, rel), out.toJPEG(Math.max(30, Math.min(100, quality))))
   return rel
+}
+
+/**
+ * Crops a rect normalized to a two-page spread (pages left to right, seam trim/offset applied, as in the reader)
+ * and saves it like saveCrop. Pages are composed in memory at the first page's resolution; files are only read.
+ */
+export async function saveSpreadCrop(src: SpreadSource, rect: Rect, quality: number, maxWidth: number): Promise<string> {
+  const imgs = await Promise.all(src.pages.map(async (p) => nativeImage.createFromBuffer(await pageBuffer(Number(p.id)))))
+  const sizes = imgs.map((i) => i.getSize())
+  if (sizes.some((z) => !z.width || !z.height)) throw new Error('Could not decode the page image')
+  const H = sizes[0].height
+  const lay = spreadLayout(src.pages.map((p, k) => ({ pageId: Number(p.id), aspect: sizes[k].width / sizes[k].height })), src.seam)
+  const W = Math.round(lay.width * H)
+  const HH = Math.round(lay.height * H)
+  const cx = Math.max(0, Math.round(rect.x * W))
+  const cy = Math.max(0, Math.round(rect.y * HH))
+  const cw = Math.min(W - cx, Math.round(rect.w * W))
+  const ch = Math.min(HH - cy, Math.round(rect.h * HH))
+  if (cw < 8 || ch < 8) throw new Error('The crop is too small')
+  const out = Buffer.alloc(cw * ch * 4, 255) // white where the offset leaves no page
+  lay.parts.forEach((p, k) => {
+    const img = sizes[k].height === H ? imgs[k] : imgs[k].resize({ height: H, quality: 'best' })
+    const iw = img.getSize().width
+    const bmp = img.toBitmap() // BGRA rows; createFromBitmap reads the same layout
+    const pageLeft = Math.round((p.x - p.clipX0 * p.aspect) * H) // composite x of the page's own left edge
+    const x0 = Math.max(Math.round(p.x * H), cx, pageLeft)
+    const x1 = Math.min(Math.round((p.x + p.w) * H), cx + cw, pageLeft + iw)
+    const top = Math.round(p.y * H)
+    for (let y = Math.max(top, cy); y < Math.min(top + img.getSize().height, cy + ch); y++) {
+      if (x1 > x0) bmp.copy(out, ((y - cy) * cw + (x0 - cx)) * 4, ((y - top) * iw + (x0 - pageLeft)) * 4, ((y - top) * iw + (x1 - pageLeft)) * 4)
+    }
+  })
+  return writeContext(nativeImage.createFromBitmap(out, { width: cw, height: ch }), quality, maxWidth)
 }
 
 export const mediaPath = (rel: string): string => inside(mediaDir, rel)

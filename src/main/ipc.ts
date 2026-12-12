@@ -13,7 +13,9 @@ import { jishoSearch } from './dict/jisho'
 import { explain } from './ai'
 import { createBackup, restoreBackup } from './backup'
 import { getSettings, setSettings, setSecret, hasSecret } from './settings'
-import { saveCrop } from './images'
+import { saveCrop, saveSpreadCrop } from './images'
+import * as spreads from './spreads'
+import type { SpreadAction, SpreadSource } from '../shared/spread'
 import { dataDir, thumbDir, tmpDir } from './db'
 import { modelFields, ensureModel } from './anki'
 import { defaultTemplates } from './anki/notes'
@@ -150,10 +152,19 @@ export const handlers = {
   'sentences.update': (id: number, patch: Partial<vocab.SentenceInput>) => vocab.updateSentence(Number(id), patch),
   'sentences.delete': (ids: number[]) => vocab.deleteSentences(ids.map(Number)),
   'sentences.export': (ids: number[], file: string, format: 'csv' | 'json') => vocab.exportSentences(ids.map(Number), file, format),
-  'media.crop': (pageId: number, rect: Rect) => {
+  'media.crop': (pageId: number, rect: Rect, spread?: SpreadSource | null) => {
     const s = getSettings()
-    return saveCrop(Number(pageId), rect, s.contextImageQuality, s.contextImageMaxWidth)
+    return spread?.pages?.length === 2
+      ? saveSpreadCrop(spread, rect, s.contextImageQuality, s.contextImageMaxWidth)
+      : saveCrop(Number(pageId), rect, s.contextImageQuality, s.contextImageMaxWidth)
   },
+
+  // double-page spreads
+  'spreads.list': (volumeId: number) => spreads.listSpreads(Number(volumeId)),
+  'spreads.pending': (volumeId: number, version: string) => spreads.pendingPairs(Number(volumeId), String(version)),
+  'spreads.saveAuto': (volumeId: number, version: string, results: { first: number; second: number; confidence: number }[]) =>
+    spreads.saveAuto(Number(volumeId), String(version), results.map((r) => ({ first: Number(r.first), second: Number(r.second), confidence: Number(r.confidence) }))),
+  'spreads.set': (volumeId: number, first: number, second: number, action: SpreadAction) => spreads.setSpread(Number(volumeId), Number(first), Number(second), action),
 
   // Anki
   'anki.status': () => anki.ankiStatus(),

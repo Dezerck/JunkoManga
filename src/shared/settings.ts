@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS = {
   fitMode: 'window' as 'width' | 'height' | 'window',
   wheelAction: 'zoom' as 'zoom' | 'page',
   doublePageCoverAlone: true,
+  autoSpreads: true, // detect split double-page spreads and show them as one image
   showOcrOverlay: true,
   highlightSavedWords: true,
   hoverDictionary: true,

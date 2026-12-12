@@ -1,6 +1,6 @@
 # JunkoManga — progress log
 
-Last updated: 2026-12-11.
+Last updated: 2026-12-11 (navigation animations and double-page spreads).
 
 ## Status
 
@@ -76,6 +76,15 @@ All five phases are implemented. The end-to-end acceptance run passes on real ra
 - Backup/restore: a single zip with a DB snapshot and media, validated by an integrity check, with a staged swap and rollback.
 - Themes: dark, OLED, light. Accent colour, Japanese font choice, UI size, resizable/collapsible sidebars, custom title bar with native window controls.
 
+**Navigation animations and double-page spreads (2026-12-11)**
+- Library → series → back uses the View Transition API: the clicked cover and title morph into the series screen, headers slide and fade, and the volume covers rise in with a short stagger. The volume list and the first 18 cover thumbnails load and decode before the first frame (180 ms cap; prefetched on hover). Library scroll position comes back on return. Clicks during a transition reach the new screen; a newer navigation cancels a pending one. Reduced motion means an instant switch.
+- Spread detection (`src/shared/spread.ts`) compares luminance profiles along the shared edge: best normalised cross-correlation within ±10 px of vertical shift, mean absolute difference, and contrast balance. Blank margins score 0, and a frame that repeats every other page is capped at 0.25. Page numbers being odd or even play no part. Pages need matching size; landscape pages are never paired. Auto-link at ≥ 0.55, suggest from 0.30. Tuned on 1,987 real seams of 嘘喰い 41–49: 102 of 103 labelled spreads found, 1 labelled false positive, which is dropped because it overlaps a stronger pair.
+- Detection runs in the renderer: off-thread `createImageBitmap` decode at height 480 reads only the edge columns, nearest pages first. Results are cached per page pair and algorithm version in the `page_spreads` table (migration 2).
+- Manual control: toolbar spread panel (link with next/previous, unlink, swap sides, reset, seam trim 0–8 % and vertical offset ±5 %, detection switch), thumbnail context menu, Ctrl-click two thumbnails → *Combine pages*, and a suggestion bar. Manual links and unlinks beat detection and persist. Nothing touches the image files.
+- Spreads render as one seamless unit. Each half is a full `PageView` inside a clipping box, so OCR overlays stay aligned. One page turn passes the whole spread, in every reading mode.
+- Sentence capture on a spread composes both pages in the main process (`saveSpreadCrop`). The crop JSON carries the spread, so re-editing in Saved Sentences reuses it. The sentence's page is the page the bubble is on (previously the first visible page, which was wrong for the second page of a two-page view).
+- Fixed in passing: after a restart with a persisted OCR queue (restored paused), the page on screen was never OCR'd. The pause now holds background work only. After *Jump to page*, arrow keys turn pages again. Escape closes the spread panel.
+
 ## Pending / not implemented
 
 - **Horizontal continuous-scroll mode.** Only single, double and vertical modes exist. Path: a horizontal variant of the vertical virtualised list.
@@ -86,6 +95,9 @@ All five phases are implemented. The end-to-end acceptance run passes on real ra
 - **Code signing**: none. Installers are unsigned.
 
 ## Known issues
+
+- Spread detection needs artwork that crosses the seam. Spreads split along a white gutter or a panel border score low, and are linked by hand. On vol. 41–49, one labelled spread (49 p. 86–87, score 0.28) is missed.
+- While the OCR queue is paused, pages you open are still OCR'd; only background prefetch and batches wait.
 
 - manga-ocr misreads some stylised display fonts. On vol. 41 p. 6 the logo-style 賭郎 is read as 賠郎. Users can correct the text, and corrections survive re-OCR.
 - A word card and a sentence card made from the same bubble share their first field (the sentence), so Anki reports the second one as a duplicate. This is reported honestly; work around it with a separate deck.
@@ -126,6 +138,29 @@ All five phases are implemented. The end-to-end acceptance run passes on real ra
 Run 4 (`--no-build --skip-anki`, same day) added a CBZ check: a `.cbz` built from copies of three pages, stored out of order, imports as an archive volume with sorted pages that load through `junko://page`. Result: 23 passed, AnkiConnect skipped by flag.
 
 The Anki test used the deck "JunkoManga Test" and deleted its notes afterwards. An earlier run (before the note-type-id fix) left an empty extra note type, "JunkoManga Sentence Mining+", in Anki. It holds no notes and can be deleted in Anki under *Tools › Manage Note Types*.
+
+**Spread / animation run (2026-12-11)**, `node scripts/e2e.mjs --skip-anki`: 39 passed, 0 failed, AnkiConnect skipped by flag (the `.apkg` path is checked). New checks:
+
+| ID | Check | Result |
+|---|---|---|
+| nav1 | Series opens with cover/title morph; cover decoded before first frame | 429 ms, ~190 fps |
+| nav2 | Back reverses; library scroll restored | 415 ms; scrollTop 484 → 484 |
+| nav3 | Rapid open/back, interrupted transitions | 12 transitions, nothing left behind |
+| nav4 | Reduced motion | no transition |
+| sp1 | Auto-detect vol. 41 | 219 seams; linked 5–6, 47–48, 89–90, 105–106, 111–112, 117–118, 133–134, 169–170; suggested 31–32, 175–176, 203–204, 211–212 |
+| sp2 | RTL placement, no gap | first page right; seam −0.5 px (deliberate overlap) |
+| sp3 | OCR + lookup on both halves | pass |
+| sp4 | Zoom/pan together, overlays aligned | max error 0.004 % |
+| sp5–6 | Capture across both pages; source page kept; in `.apkg` | 1200×853 image |
+| sp7 | One turn per spread, no page twice | pass |
+| sp8–10 | Link, swap, trim, thumbnail menu, Ctrl-select, reset, unlink; OCR not rerun | pass |
+| sp11 | Landscape page alone (single and two-page) | pass |
+| sp12 | Decisions persist after restart | pass |
+| 19 | Originals unchanged | 1,996 files |
+
+Upgrade check: a copy of a database written by the previous build (schema v1: 1 sentence, 1 word, 1 bookmark, resume at p. 6) opened with the new build, migrated to v2, kept all data, and scored all 219 seams within ~3 s of opening the volume.
+
+**Unit tests**: `npm test` — 31 passed (adds `tests/spread.test.ts`: scoring, repeated frames, LTR/RTL edges, manual-over-auto resolution, grouping with spreads and landscape pages, seam layout and coordinate mapping).
 
 ## Packaging (acceptance item 20)
 

@@ -165,10 +165,13 @@ export function SentencesView() {
 
 function SentenceEditor({ s, onClose, onSaved }: { s: SavedSentence; onClose: () => void; onSaved: () => void }) {
   const [v, setV] = useState({ ...s, tagsText: s.tags.join(' ') })
-  const [rect, setRect] = useState<Rect | null>(s.crop)
+  // A crop taken from a double-page spread is re-edited on the same spread.
+  const spread = s.crop?.spread ?? null
+  const saved = s.crop ? { x: s.crop.x, y: s.crop.y, w: s.crop.w, h: s.crop.h } : null
+  const [rect, setRect] = useState<Rect | null>(saved)
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value })
-  const cropChanged = rect && JSON.stringify(rect) !== JSON.stringify(s.crop)
+  const cropChanged = rect && JSON.stringify(rect) !== JSON.stringify(saved)
   return (
     <Dialog
       open
@@ -182,9 +185,9 @@ function SentenceEditor({ s, onClose, onSaved }: { s: SavedSentence; onClose: ()
           onClick={async () => {
             setBusy(true)
             try {
-              const image = cropChanged && s.pageId ? await api('media.crop', s.pageId, rect!) : undefined
+              const image = cropChanged && s.pageId ? await api('media.crop', s.pageId, rect!, spread) : undefined
               // updateSentence ignores keys it doesn't store (id, tagsText, …).
-              await api('sentences.update', s.id, { ...v, tags: v.tagsText.split(/[\s,]+/).filter(Boolean), ...(image ? { image, crop: rect } : {}) })
+              await api('sentences.update', s.id, { ...v, tags: v.tagsText.split(/[\s,]+/).filter(Boolean), ...(image ? { image, crop: { ...rect!, ...(spread ? { spread } : {}) } } : {}) })
               useStore.getState().toast('ok', 'Saved')
               onSaved()
               onClose()
@@ -237,18 +240,18 @@ function SentenceEditor({ s, onClose, onSaved }: { s: SavedSentence; onClose: ()
             <>
               <div className="flex gap-1">
                 <Button size="sm" onClick={() => setRect({ x: 0, y: 0, w: 1, h: 1 })}>
-                  Full page
+                  {spread ? 'Full spread' : 'Full page'}
                 </Button>
-                {s.crop && (
-                  <Button size="sm" variant="ghost" onClick={() => setRect(s.crop)}>
+                {saved && (
+                  <Button size="sm" variant="ghost" onClick={() => setRect(saved)}>
                     Revert
                   </Button>
                 )}
               </div>
               <div className="text-center">
-                <CropEditor pageId={s.pageId} value={rect ?? { x: 0.25, y: 0.25, w: 0.5, h: 0.5 }} onChange={setRect} />
+                <CropEditor src={spread ?? s.pageId} value={rect ?? { x: 0.25, y: 0.25, w: 0.5, h: 0.5 }} onChange={setRect} />
               </div>
-              {rect && <CropPreview pageId={s.pageId} rect={rect} />}
+              {rect && <CropPreview src={spread ?? s.pageId} rect={rect} />}
             </>
           ) : s.image ? (
             <img src={mediaUrl(s.image)} alt="Context" className="max-h-80 rounded" />

@@ -5,6 +5,7 @@ import { attempt, regionText, useStore } from '../store'
 import { Badge, Button, cx, Dialog, Field, Input, Textarea } from '../ui'
 import { useAnalysis } from './TokenLine'
 import type { DictEntry, OcrRegion, Rect, VocabBook, VocabEntry } from '../../../shared/types'
+import { pageRectToLayout, spreadLayout, type SpreadSource } from '../../../shared/spread'
 
 type ExportItem = { kind: 'sentence' | 'vocab'; id: number }
 
@@ -24,15 +25,43 @@ function clampRect(r: Rect): Rect {
   const y = clamp01(r.y)
   return { x, y, w: Math.max(0.01, Math.min(1 - x, r.w)), h: Math.max(0.01, Math.min(1 - y, r.h)) }
 }
-const pad = (r: Rect, px: number, py: number): Rect => {
-  const x0 = clamp01(r.x - px)
-  const y0 = clamp01(r.y - py)
-  return { x: x0, y: y0, w: clamp01(r.x + r.w + px) - x0, h: clamp01(r.y + r.h + py) - y0 }
+/** Intersects a rect with the unit square. */
+const clip01 = (r: Rect): Rect => {
+  const x0 = clamp01(r.x)
+  const y0 = clamp01(r.y)
+  return { x: x0, y: y0, w: Math.max(0.01, clamp01(r.x + r.w) - x0), h: Math.max(0.01, clamp01(r.y + r.h) - y0) }
 }
+const grow = (r: Rect, px: number, py: number): Rect => ({ x: r.x - px, y: r.y - py, w: r.w + 2 * px, h: r.h + 2 * py })
 
-export const bubbleRect = (r: OcrRegion): Rect => pad(r, 0.015, 0.012)
+export const bubbleRect = (r: OcrRegion): Rect => clip01(grow(r, 0.015, 0.012))
 // shortcut: "larger panel" grows the bubble box by a fixed ratio instead of detecting real panel borders; add panel detection if crops miss art.
-export const panelRect = (r: OcrRegion): Rect => pad(r, Math.max(0.12, r.w * 0.9), Math.max(0.1, r.h * 0.45))
+const panelGrow = (r: OcrRegion): Rect => grow(r, Math.max(0.12, r.w * 0.9), Math.max(0.1, r.h * 0.45))
+export const panelRect = (r: OcrRegion): Rect => clip01(panelGrow(r))
+
+/** A crop source: one page (by id), or two pages composed as a spread. */
+export type CropSrc = number | SpreadSource
+const layoutOf = (src: SpreadSource): ReturnType<typeof spreadLayout> => spreadLayout(src.pages.map((p) => ({ pageId: p.id, aspect: p.aspect })), src.seam)
+
+/** Draws two pages as one spread, filling the box it is given (the caller sizes the box). */
+function SpreadPicture({ src }: { src: SpreadSource }) {
+  const lay = layoutOf(src)
+  const p100 = (v: number): string => `${v * 100}%`
+  return (
+    <>
+      {lay.parts.map((part) => (
+        <div key={part.pageId} className="absolute overflow-hidden" style={{ left: p100(part.x / lay.width), top: p100(part.y / lay.height), width: p100(part.w / lay.width), height: p100(1 / lay.height) }}>
+          <img
+            src={pageUrl(part.pageId)}
+            alt=""
+            draggable={false}
+            className="absolute top-0 h-full max-w-none"
+            style={{ width: p100(1 / (part.clipX1 - part.clipX0)), left: p100(-part.clipX0 / (part.clipX1 - part.clipX0)) }}
+          />
+        </div>
+      ))}
+    </>
+  )
+}
 
 function furiganaOf(dictForm: string, reading: string): string {
   return dictForm && reading && dictForm !== reading && /[一-鿿々]/.test(dictForm) ? `${dictForm}[${reading}]` : dictForm
@@ -224,7 +253,9 @@ function SaveWordDialog({ data, onClose }: { data?: { entry?: DictEntry; query?:
 }
 
 /** Page image with a movable / resizable crop rectangle. Drag on empty space to draw a new one. */
-export function CropEditor({ pageId, value, onChange }: { pageId: number; value: Rect; onChange: (r: Rect) => void }) {
+export function CropEditor({ src, value, onChange }: { src: CropSrc; value: Rect; onChange: (r: Rect) => void }) {
+  const lay = typeof src === 'number' ? null : layoutOf(src)
+  const ratio = lay ? lay.width / lay.height : 0
   const box = useRef<HTMLDivElement>(null)
   const drag = useRef<{ mode: 'move' | 'draw' | 'nw' | 'ne' | 'sw' | 'se'; sx: number; sy: number; r: Rect } | null>(null)
   const pt = (e: RPointerEvent): { x: number; y: number } => {
@@ -262,12 +293,14 @@ export function CropEditor({ pageId, value, onChange }: { pageId: number; value:
   return (
     <div
       ref={box}
-      className="relative inline-block max-w-full cursor-crosshair touch-none select-none"
+      className={cx('relative max-w-full cursor-crosshair touch-none select-none', lay ? 'mx-auto block' : 'inline-block')}
+      style={lay ? { aspectRatio: String(ratio), width: `min(100%, calc(52vh * ${ratio}))` } : undefined}
+      data-spread-crop={lay ? '' : undefined}
       onPointerDown={start('draw')}
       onPointerMove={move}
       onPointerUp={() => (drag.current = null)}
     >
-      <img src={pageUrl(pageId)} alt="Page" draggable={false} className="block max-h-[52vh] max-w-full" />
+      {typeof src === 'number' ? <img src={pageUrl(src)} alt="Page" draggable={false} className="block max-h-[52vh] max-w-full" /> : <SpreadPicture src={src} />}
       <div className="pointer-events-none absolute inset-0 bg-black/45" style={{ clipPath: `polygon(0 0,100% 0,100% 100%,0 100%,0 0,${pct(value.x)} ${pct(value.y)},${pct(value.x)} ${pct(value.y + value.h)},${pct(value.x + value.w)} ${pct(value.y + value.h)},${pct(value.x + value.w)} ${pct(value.y)},${pct(value.x)} ${pct(value.y)})` }} />
       <div
         className="absolute cursor-move border-2 border-accent"
@@ -275,7 +308,7 @@ export function CropEditor({ pageId, value, onChange }: { pageId: number; value:
         onPointerDown={start('move')}
         role="slider"
         aria-label="Crop area"
-        aria-valuetext={`${Math.round(value.w * 100)}% by ${Math.round(value.h * 100)}% of the page`}
+        aria-valuetext={`${Math.round(value.w * 100)}% by ${Math.round(value.h * 100)}% of the ${lay ? 'spread' : 'page'}`}
       >
         {(['nw', 'ne', 'sw', 'se'] as const).map((c) => (
           <span
@@ -290,18 +323,20 @@ export function CropEditor({ pageId, value, onChange }: { pageId: number; value:
 }
 
 /** The cropped area rendered from the page image (what will be saved). */
-export function CropPreview({ pageId, rect }: { pageId: number; rect: Rect }) {
+export function CropPreview({ src, rect }: { src: CropSrc; rect: Rect }) {
+  const lay = typeof src === 'number' ? null : layoutOf(src)
   const [aspect, setAspect] = useState(0.7) // page width / height, read from the image once loaded
-  const ratio = (rect.w * aspect) / rect.h
+  const ratio = (rect.w * (lay ? lay.width / lay.height : aspect)) / rect.h
+  const place = { width: `${100 / rect.w}%`, height: `${100 / rect.h}%`, left: `${(-rect.x / rect.w) * 100}%`, top: `${(-rect.y / rect.h) * 100}%` }
   return (
     <div className="relative mx-auto overflow-hidden rounded-md border border-line bg-sunken" style={{ aspectRatio: String(ratio), width: `min(100%, calc(40vh * ${ratio}))` }}>
-      <img
-        src={pageUrl(pageId)}
-        alt="Context preview"
-        onLoad={(e) => setAspect(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)}
-        className="absolute max-w-none"
-        style={{ width: `${100 / rect.w}%`, height: `${100 / rect.h}%`, left: `${(-rect.x / rect.w) * 100}%`, top: `${(-rect.y / rect.h) * 100}%` }}
-      />
+      {typeof src === 'number' ? (
+        <img src={pageUrl(src)} alt="Context preview" onLoad={(e) => setAspect(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight)} className="absolute max-w-none" style={place} />
+      ) : (
+        <div className="absolute" style={place} role="img" aria-label="Context preview">
+          <SpreadPicture src={src} />
+        </div>
+      )}
     </div>
   )
 }
@@ -310,13 +345,18 @@ type CropPreset = 'bubble' | 'panel' | 'page' | 'custom' | 'none'
 
 function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean }; onClose: () => void }) {
   const { ctx, region, lookup, settings, toast } = useStore()
-  const page = ctx?.page
+  // The bubble's own page (it may be the second page on screen); crops span both pages when they form one spread.
+  const page = (region && ctx?.visible.find((p) => p.id === region.pageId)) || ctx?.page
+  const spread = ctx?.spread && (!region || ctx.spread.pages.some((p) => p.id === region.pageId)) ? ctx.spread : null
+  const lay = spread ? layoutOf(spread) : null
+  const regionRect = (r: Rect): Rect => (lay && region ? clip01(pageRectToLayout(lay, region.pageId, r) ?? r) : clip01(r))
+  const src: CropSrc | null = spread ?? page?.id ?? null
   const [text, setText] = useState(region ? regionText(region) : '')
   const target = lookup && text.includes(lookup.text) ? lookup : null
   const [f, setF] = useState({ targetWord: target?.text ?? '', dictForm: target?.base ?? '', reading: '', definition: '', translation: '', grammarNotes: '', notes: '', tags: '' })
   const [aiFilled, setAiFilled] = useState(false)
   const [preset, setPreset] = useState<CropPreset>(region ? (data?.cropFirst ? 'panel' : 'bubble') : 'page')
-  const [rect, setRect] = useState<Rect>(region ? (data?.cropFirst ? panelRect(region) : bubbleRect(region)) : { x: 0, y: 0, w: 1, h: 1 })
+  const [rect, setRect] = useState<Rect>(region ? regionRect(data?.cropFirst ? panelGrow(region) : grow(region, 0.015, 0.012)) : { x: 0, y: 0, w: 1, h: 1 })
   const [busy, setBusy] = useState<'save' | 'anki' | 'ai' | null>(null)
   const { tokens } = useAnalysis(text.trim() || null)
 
@@ -343,8 +383,8 @@ function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean };
 
   const choose = (p: CropPreset): void => {
     setPreset(p)
-    if (p === 'bubble' && region) setRect(bubbleRect(region))
-    if (p === 'panel' && region) setRect(panelRect(region))
+    if (p === 'bubble' && region) setRect(regionRect(grow(region, 0.015, 0.012)))
+    if (p === 'panel' && region) setRect(regionRect(panelGrow(region)))
     if (p === 'page') setRect({ x: 0, y: 0, w: 1, h: 1 })
   }
 
@@ -354,7 +394,7 @@ function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean };
     if (!text.trim()) return toast('error', 'The sentence is empty.')
     setBusy(toAnki ? 'anki' : 'save')
     try {
-      const image = preset !== 'none' && page ? await api('media.crop', page.id, rect) : null
+      const image = preset !== 'none' && page ? await api('media.crop', page.id, rect, spread) : null
       const id = await api('sentences.add', {
         text: text.trim(),
         ocrText: region?.text ?? '',
@@ -372,7 +412,7 @@ function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean };
         seriesTitle: ctx?.seriesTitle ?? '',
         volumeNumber: ctx?.volume.number ?? null,
         pageNumber: page ? page.idx + 1 : null,
-        crop: preset !== 'none' && page ? rect : null,
+        crop: preset !== 'none' && page ? { ...rect, ...(spread ? { spread } : {}) } : null,
         image,
         tags: f.tags.split(/[\s,]+/).filter(Boolean)
       })
@@ -477,7 +517,7 @@ function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean };
                 ['bubble', 'Bubble'],
                 ['panel', 'Larger panel'],
                 ['custom', 'Custom crop'],
-                ['page', 'Full page'],
+                ['page', spread ? 'Full spread' : 'Full page'],
                 ['none', 'No image']
               ] as [CropPreset, string][]
             ).map(([p, label]) => (
@@ -490,7 +530,7 @@ function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean };
             <>
               <div className="text-center">
                 <CropEditor
-                  pageId={page.id}
+                  src={src!}
                   value={rect}
                   onChange={(r) => {
                     setRect(r)
@@ -499,7 +539,7 @@ function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean };
                 />
               </div>
               <div className="text-[11px] text-muted">Drag the box to move it, the corners to resize, or drag anywhere else to draw a new area. Preview:</div>
-              <CropPreview pageId={page.id} rect={rect} />
+              <CropPreview src={src!} rect={rect} />
             </>
           )}
           {!page && <div className="text-xs text-muted">Open a page in the reader to attach a context image.</div>}
