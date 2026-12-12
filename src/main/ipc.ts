@@ -1,6 +1,8 @@
-import { BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
-import { rmSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { spawn } from 'node:child_process'
+import { existsSync, rmSync, readdirSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { readRelease, stageRelease } from './updates'
 import * as lib from './library'
 import * as ocr from './ocr'
 import * as vocab from './vocab'
@@ -10,7 +12,7 @@ import { installOcr, ocrInstalled, envPath } from './ocr/local'
 import { installDictionary, dictStatus, kanjiInfo } from './dict/jmdict'
 import { lookup, analyze, offlineSearch } from './dict'
 import { jishoSearch } from './dict/jisho'
-import { explain } from './ai'
+import { availableModels, explain } from './ai'
 import { createBackup, restoreBackup } from './backup'
 import { getSettings, setSettings, setSecret, hasSecret } from './settings'
 import { saveCrop, saveSpreadCrop } from './images'
@@ -35,11 +37,38 @@ function dirSize(dir: string): number {
 }
 
 let savedFormCache: Set<string> | null = null
+let installingUpdate = false
+const canUpdate = (): boolean => app.isPackaged && process.platform === 'win32' && !process.env.PORTABLE_EXECUTABLE_FILE &&
+  existsSync(join(dirname(process.execPath), 'Uninstall JunkoManga.exe'))
 const savedSet = (): Set<string> => (savedFormCache ??= new Set(vocab.savedForms()))
 const invalidateSaved = <T>(v: T): T => ((savedFormCache = null), v)
 
 // Every function the renderer may call. Arguments are plain JSON from our own UI; ids are coerced to numbers.
 export const handlers = {
+  'updates.info': () => ({ version: app.getVersion(), supported: canUpdate() }),
+  'updates.check': async () => (await readRelease(getSettings().updateFolder, app.getVersion()))?.version ?? null,
+  'updates.install': async (version: string) => {
+    if (!canUpdate()) throw new Error('In-app installation requires the installed Windows edition.')
+    if (installingUpdate) throw new Error('An update is already being prepared.')
+    installingUpdate = true
+    try {
+      const folder = getSettings().updateFolder
+      const release = await readRelease(folder, app.getVersion())
+      if (!release || release.version !== version) throw new Error('The available release changed. Check for updates again.')
+      const installer = await stageRelease(folder, release, join(tmpDir, 'updates'))
+      // NSIS reuses its registered installation directory, preserves app data, and relaunches the reader.
+      const child = spawn(installer, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true })
+      await new Promise<void>((resolve, reject) => {
+        child.once('error', reject)
+        child.once('spawn', resolve)
+      })
+      child.unref()
+      app.quit()
+    } catch (e) {
+      installingUpdate = false
+      throw e
+    }
+  },
   // dialogs & shell
   'dialog.openFolder': async (title = 'Choose a folder') => (await dialog.showOpenDialog(win()!, { title, properties: ['openDirectory'] })).filePaths[0] ?? null,
   'dialog.openFile': async (filters: Electron.FileFilter[] = []) => (await dialog.showOpenDialog(win()!, { properties: ['openFile'], filters })).filePaths[0] ?? null,
@@ -93,6 +122,7 @@ export const handlers = {
   'library.updateVolume': (id: number, patch: { title?: string; number?: number | null; seriesId?: number; coverPageId?: number }) => lib.updateVolume(Number(id), patch),
   'library.removeVolume': (id: number) => lib.removeVolume(Number(id)),
   'library.removeSeries': (id: number) => lib.removeSeries(Number(id)),
+  'library.mergeSeries': (sourceId: number, targetId: number) => lib.mergeSeries(Number(sourceId), Number(targetId)),
   'library.relocateVolume': (id: number, path: string) => lib.relocateVolume(Number(id), path),
   'library.relocateMissing': (root: string) => lib.relocateMissing(root),
   'library.collections': () => lib.listCollections(),
@@ -131,6 +161,7 @@ export const handlers = {
   'dict.analyze': (text: string) => analyze(String(text).slice(0, 2000), (b) => savedSet().has(b)),
   'dict.savedForms': () => [...savedSet()],
   'ai.explain': (sentence: string, context: string[] = []) => explain(String(sentence), context.map(String)),
+  'ai.models': () => availableModels(),
 
   // vocabulary & sentences
   'vocab.books': () => vocab.listBooks(),

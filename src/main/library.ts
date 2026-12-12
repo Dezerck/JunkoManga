@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { imageSize } from 'image-size'
 import AdmZip from 'adm-zip'
 import { db, now, mediaDir } from './db'
+import { SeriesMatcher, seriesKey } from './seriesMatching'
 import { ARCHIVE_EXT, IMAGE_EXT, coverCandidates, naturalCompare, parseVolumeName, sortPages } from './naming'
 import type { Bookmark, ImportPlan, ImportVolumePlan, Page, Series, Volume } from '../shared/types'
 
@@ -93,14 +94,8 @@ async function finishPlan(
       for (const f of same) if (sha1(await read(f)) === h) duplicateCoverOf = f
     }
   }
-  const seriesTitle = parsed.series || seriesHint || name
+  const seriesTitle = parsed.series || parseVolumeName(seriesHint).series || seriesHint || name
   const existing = db.prepare('SELECT id FROM volumes WHERE folder_path = ?').get(path) as { id: number } | undefined
-  const dup =
-    parsed.number != null
-      ? (db
-          .prepare('SELECT v.id FROM volumes v JOIN series s ON s.id = v.series_id WHERE lower(s.title) = lower(?) AND v.number = ? AND v.folder_path != ?')
-          .get(seriesTitle, parsed.number, path) as { id: number } | undefined)
-      : undefined
   return {
     folderPath: path,
     sourceType,
@@ -114,19 +109,32 @@ async function finishPlan(
     duplicateCoverOf,
     invalidFiles,
     existingVolumeId: existing?.id ?? null,
-    duplicateOf: dup?.id ?? null
+    duplicateOf: null
   }
 }
 
 /** Recursively scans a folder (or one archive) and returns an import plan without touching the database. */
 export async function scan(root: string): Promise<ImportPlan> {
-  const plan: ImportPlan = { root, volumes: [], emptyFolders: [] }
+  const titles = db.prepare('SELECT title FROM series ORDER BY title').pluck().all() as string[]
+  const matcher = new SeriesMatcher()
+  for (const title of titles) matcher.remember(title)
+  const volumes = db.prepare('SELECT s.title, v.folder_path FROM volumes v JOIN series s ON s.id = v.series_id').all() as { title: string; folder_path: string }[]
+  for (const v of volumes) matcher.remember(v.title, v.folder_path)
+  const plan: ImportPlan = { root, volumes: [], emptyFolders: [], seriesTitles: titles }
+  const findDuplicate = db.prepare('SELECT v.id FROM volumes v JOIN series s ON s.id = v.series_id WHERE s.title = ? AND v.number = ? AND v.folder_path != ?')
+  const add = (result: { plan: ImportVolumePlan; dims: Dims }): void => {
+    const v = result.plan
+    v.seriesTitle = matcher.match(v.folderPath, v.seriesTitle)
+    const dup = findDuplicate.get(v.seriesTitle, v.number, v.folderPath) as { id: number } | undefined
+    v.duplicateOf = dup?.id ?? null
+    matcher.remember(v.seriesTitle, v.folderPath)
+    scanned.set(v.folderPath, result)
+    plan.volumes.push(v)
+  }
   const rootStat = await stat(root)
   if (rootStat.isFile()) {
     if (!ARCHIVE_EXT.test(root)) throw new Error('Only folders, .cbz and .zip files can be imported.')
-    const r = await planArchive(root, basename(dirname(root)))
-    scanned.set(root, r)
-    plan.volumes.push(r.plan)
+    add(await planArchive(root, basename(dirname(root))))
     return plan
   }
   const walk = async (dir: string, depth: number): Promise<void> => {
@@ -137,15 +145,11 @@ export async function scan(root: string): Promise<ImportPlan> {
     const dirs = entries.filter((e) => e.isDirectory()).map((e) => join(dir, e.name))
     const hint = basename(dirname(dir))
     if (images.length) {
-      const r = await planFolder(dir, images, hint === basename(dirname(root)) ? basename(dir) : hint)
-      scanned.set(dir, r)
-      plan.volumes.push(r.plan)
+      add(await planFolder(dir, images, hint))
     } else if (!archives.length && !dirs.length) plan.emptyFolders.push(dir)
     for (const a of archives) {
       try {
-        const r = await planArchive(a, basename(dir))
-        scanned.set(a, r)
-        plan.volumes.push(r.plan)
+        add(await planArchive(a, basename(dir)))
       } catch {
         plan.emptyFolders.push(a)
       }
@@ -173,13 +177,16 @@ export function commitImport(choices: ImportChoice[]): { imported: number; updat
   let updated = 0
   const t = now()
   db.transaction(() => {
+    const titles = db.prepare('SELECT id, title FROM series ORDER BY id').all() as { id: number; title: string }[]
     for (const c of choices) {
       const s = scanned.get(c.folderPath)
       if (!s) throw new Error(`Folder was not scanned: ${c.folderPath}`)
-      let series = db.prepare('SELECT id FROM series WHERE lower(title) = lower(?)').get(c.seriesTitle.trim()) as { id: number } | undefined
+      const title = c.seriesTitle.trim()
+      let series = titles.find((s) => s.title === title) ?? titles.find((s) => seriesKey(s.title) === seriesKey(title))
       if (!series) {
         const r = db.prepare('INSERT INTO series(title, author, created_at, updated_at) VALUES(?,?,?,?)').run(c.seriesTitle.trim(), c.author, t, t)
-        series = { id: Number(r.lastInsertRowid) }
+        series = { id: Number(r.lastInsertRowid), title }
+        titles.push(series)
       } else if (c.author) db.prepare('UPDATE series SET author = coalesce(author, ?) WHERE id = ?').run(c.author, series.id)
       const files = s.plan.files.filter((f) => !(c.skipDuplicateCover && f === s.plan.duplicateCoverOf))
       let vol = db.prepare('SELECT id FROM volumes WHERE folder_path = ?').get(c.folderPath) as { id: number } | undefined
@@ -370,6 +377,26 @@ export function removeVolume(id: number): void {
 
 export function removeSeries(id: number): void {
   db.prepare('DELETE FROM series WHERE id = ?').run(id)
+}
+
+export function mergeSeries(sourceId: number, targetId: number): number {
+  return db.transaction(() => {
+    if (sourceId === targetId) throw new Error('Choose a different series')
+    const source = db.prepare('SELECT author, custom_cover, favorite FROM series WHERE id = ?').get(sourceId) as
+      { author: string | null; custom_cover: string | null; favorite: number } | undefined
+    const target = db.prepare('SELECT title FROM series WHERE id = ?').get(targetId) as { title: string } | undefined
+    if (!source || !target) throw new Error('Series no longer exists')
+    db.prepare('UPDATE series SET author=coalesce(author, ?), custom_cover=coalesce(custom_cover, ?), favorite=max(favorite, ?), updated_at=? WHERE id=?')
+      .run(source.author, source.custom_cover, source.favorite, now(), targetId)
+    db.prepare('INSERT OR IGNORE INTO collection_series SELECT collection_id, ? FROM collection_series WHERE series_id=?').run(targetId, sourceId)
+    for (const table of ['sentences', 'vocab_entries']) {
+      db.prepare(`UPDATE ${table} SET series_title=? WHERE page_id IN
+        (SELECT p.id FROM pages p JOIN volumes v ON v.id=p.volume_id WHERE v.series_id=?)`).run(target.title, sourceId)
+    }
+    const moved = db.prepare('UPDATE volumes SET series_id=? WHERE series_id=?').run(targetId, sourceId).changes
+    db.prepare('DELETE FROM series WHERE id=?').run(sourceId)
+    return moved
+  })()
 }
 
 /** Points a moved volume at its new folder if the page files are there. */

@@ -4,3 +4,4 @@ dist/
 .junko-dev/
 *.log
 resources/bin/
+/JunkoManga/

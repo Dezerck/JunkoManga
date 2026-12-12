@@ -94,7 +94,8 @@ export function ImportDialog({ path, onClose }: { path: string | null; onClose: 
         <>
           <div className="mb-3 flex items-center gap-2">
             <span className="text-xs text-muted">Series name for all:</span>
-            <Input className="jp max-w-xs" defaultValue={rows[0]?.seriesTitle} onBlur={(e) => e.target.value.trim() && setAllSeries(e.target.value.trim())} />
+            <Input className="jp max-w-xs" list="import-series-titles" defaultValue={rows.every((r) => r.seriesTitle === rows[0]?.seriesTitle) ? rows[0]?.seriesTitle : ''} onBlur={(e) => e.target.value.trim() && setAllSeries(e.target.value.trim())} />
+            <datalist id="import-series-titles">{plan.seriesTitles.map((title) => <option key={title} value={title} />)}</datalist>
           </div>
           <table className="w-full text-[13px]">
             <thead className="text-left text-xs text-muted">
@@ -115,7 +116,7 @@ export function ImportDialog({ path, onClose }: { path: string | null; onClose: 
                   </td>
                   <td className="jp py-1.5 pr-2">{v.title}</td>
                   <td className="py-1">
-                    <Input className="jp h-7" value={rows[i]?.seriesTitle ?? ''} onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, seriesTitle: e.target.value } : x)))} />
+                    <Input className="jp h-7" list="import-series-titles" value={rows[i]?.seriesTitle ?? ''} onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, seriesTitle: e.target.value } : x)))} />
                   </td>
                   <td className="py-1 pl-1">
                     <Input className="h-7" value={rows[i]?.number ?? ''} onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, number: e.target.value } : x)))} />

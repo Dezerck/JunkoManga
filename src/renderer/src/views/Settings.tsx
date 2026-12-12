@@ -7,7 +7,7 @@ import { DictInstaller, OcrInstaller } from '../components/SetupWizard'
 import { DEFAULT_SETTINGS, DEFAULT_SHORTCUTS, type Settings, type ShortcutAction } from '../../../shared/settings'
 import type { SetupStatus, VocabBook } from '../../../shared/types'
 
-type Section = 'appearance' | 'reading' | 'ocr' | 'dictionary' | 'ai' | 'anki' | 'shortcuts' | 'data'
+type Section = 'appearance' | 'reading' | 'ocr' | 'dictionary' | 'ai' | 'anki' | 'shortcuts' | 'data' | 'updates'
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'appearance', label: 'Appearance' },
   { id: 'reading', label: 'Reading' },
@@ -16,7 +16,8 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'ai', label: 'AI translation' },
   { id: 'anki', label: 'Anki & images' },
   { id: 'shortcuts', label: 'Keyboard shortcuts' },
-  { id: 'data', label: 'Data & backup' }
+  { id: 'data', label: 'Data & backup' },
+  { id: 'updates', label: 'Updates' }
 ]
 
 const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
@@ -232,6 +233,7 @@ export function SettingsView() {
                 <>
                   <Field label="Model" hint={s.aiProvider === 'anthropic' ? 'Empty = claude-opus-5-5' : 'For Ollama, the model name from `ollama list`, e.g. qwen2.5:7b'}>
                     <Input value={s.aiModel} onChange={(e) => set({ aiModel: e.target.value })} />
+                    {s.aiProvider === 'openai-compatible' && <ServerModels key={s.aiBaseUrl} />}
                   </Field>
                   <SecretField
                     name="aiKey"
@@ -251,6 +253,7 @@ export function SettingsView() {
           {section === 'anki' && <AnkiImageSettings />}
           {section === 'shortcuts' && <ShortcutSettings />}
           {section === 'data' && <DataSettings />}
+          {section === 'updates' && <UpdateSettings />}
         </div>
       </div>
     </div>
@@ -450,6 +453,69 @@ function ShortcutSettings() {
   )
 }
 
+function ServerModels() {
+  const { settings, updateSettings } = useStore()
+  const [models, setModels] = useState<string[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  return <div className="mt-2 space-y-2">
+    <Button size="sm" disabled={busy} onClick={async () => {
+      setBusy(true)
+      setModels((await attempt(() => api('ai.models'))) ?? null)
+      setBusy(false)
+    }}>{busy ? 'Checking…' : 'List server models'}</Button>
+    {models && (models.length ? (
+      <Select aria-label="Available models" value={models.includes(settings.aiModel) ? settings.aiModel : ''} onChange={(e) => updateSettings({ aiModel: e.target.value })}>
+        <option value="" disabled>Choose an available model…</option>
+        {models.map((id) => <option key={id} value={id}>{id}</option>)}
+      </Select>
+    ) : <p className="text-xs text-muted">The server reports no models. Install or load a model on the server, then check again.</p>)}
+  </div>
+}
+
+function UpdateSettings() {
+  const { settings, updateSettings } = useStore()
+  const [info, setInfo] = useState<{ version: string; supported: boolean } | null>(null)
+  const [release, setRelease] = useState<string | null>(null)
+  const [checked, setChecked] = useState(false)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { void attempt(() => api('updates.info')).then((result) => setInfo(result ?? null)) }, [])
+  return <Card title="App updates">
+    {info && <p>Installed version {info.version}</p>}
+    {info?.supported === false ? <p className="text-sm text-muted">Use the Windows installer edition for in-app updates.</p> : <>
+      <Field label="Release folder" hint="Put the extracted JunkoManga update in a local folder or shared drive.">
+        <div className="flex items-center gap-2">
+          <Button disabled={busy} onClick={async () => {
+            const folder = await api('dialog.openFolder', 'Choose your JunkoManga release folder')
+            if (folder) {
+              await updateSettings({ updateFolder: folder })
+              setRelease(null)
+              setChecked(false)
+            }
+          }}>Choose folder…</Button>
+          <span className="break-all text-xs text-muted">{settings.updateFolder}</span>
+        </div>
+      </Field>
+      <Button disabled={!settings.updateFolder || busy || !info} onClick={async () => {
+        setBusy(true)
+        setRelease(null)
+        const version = await attempt(() => api('updates.check'))
+        setRelease(version ?? null)
+        setChecked(version !== undefined)
+        setBusy(false)
+      }}>Check for updates</Button>
+      {checked && !release && <p role="status" className="text-sm">You have the latest version in this folder.</p>}
+      {release && <div className="flex items-center gap-3">
+        <span>Version {release} is available.</span>
+        <Button variant="primary" disabled={busy} onClick={async () => {
+          setBusy(true)
+          await attempt(() => api('updates.install', release))
+          setBusy(false)
+        }}>{busy ? 'Preparing update…' : 'Update and restart'}</Button>
+      </div>}
+    </>}
+  </Card>
+}
+
 function DataSettings() {
   const toast = useStore((s) => s.toast)
   const [paths, setPaths] = useState<{ dataDir: string; ocrEnv: string; cacheBytes: number } | null>(null)
@@ -500,7 +566,7 @@ function DataSettings() {
       </Card>
       <Card title="About">
         <p className="text-[12px] text-muted">
-          JunkoManga 1.0.0. This build is not code-signed, so Windows SmartScreen may warn on first launch. Third-party licenses are in the “licenses” folder next to the app.
+          See Updates for the installed version. This build is not code-signed, so Windows SmartScreen may warn on first launch. Third-party notices are in the app’s resources/licenses folder.
         </p>
       </Card>
       {restoreFile && (

@@ -24,6 +24,7 @@ export const DEFAULT_SHORTCUTS = {
 export type ShortcutAction = keyof typeof DEFAULT_SHORTCUTS
 
 export const DEFAULT_SETTINGS = {
+  updateFolder: '',
   theme: 'dark' as 'dark' | 'light' | 'oled',
   accent: '#8b7cf6',
   japaneseFont: '"Yu Gothic UI", "Yu Gothic", "Meiryo", "BIZ UDGothic", sans-serif',

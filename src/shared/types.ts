@@ -89,6 +89,7 @@ export interface ImportVolumePlan {
 
 export interface ImportPlan {
   root: string
+  seriesTitles: string[]
   volumes: ImportVolumePlan[]
   emptyFolders: string[]
 }

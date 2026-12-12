@@ -1,7 +1,7 @@
 {
   "name": "junkomanga",
   "productName": "JunkoManga",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Japanese immersion manga reader with OCR, dictionary, sentence mining and Anki export",
   "main": "./out/main/index.js",
   "author": "JunkoManga",
@@ -15,6 +15,7 @@
     "e2e": "node scripts/e2e.mjs",
     "postinstall": "electron-builder install-app-deps",
     "dist": "node scripts/licenses.mjs && electron-vite build && electron-builder --win --x64",
+    "postdist": "node scripts/sign-update.mjs",
     "verify:packaged": "node scripts/verify-packaged.mjs"
   },
   "dependencies": {

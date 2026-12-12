@@ -144,7 +144,7 @@ export function Library({ onImport }: { onImport?: (p: string) => void }) {
     if (!seriesId && scroller.current) scroller.current.scrollTop = libraryScroll
   }, [seriesId, series.length > 0])
 
-  if (seriesId) return <SeriesDetail id={seriesId} series={series.find((s) => s.id === seriesId)} collections={collections} reload={reload} />
+  if (seriesId) return <SeriesDetail id={seriesId} allSeries={series} collections={collections} reload={reload} />
 
   return (
     <div className="flex h-full flex-col" data-library>
@@ -225,7 +225,8 @@ export function Library({ onImport }: { onImport?: (p: string) => void }) {
   )
 }
 
-function SeriesDetail({ id, series, collections, reload }: { id: number; series?: Series; collections: { id: number; name: string; seriesIds: number[] }[]; reload: () => void }) {
+function SeriesDetail({ id, allSeries, collections, reload }: { id: number; allSeries: Series[]; collections: { id: number; name: string; seriesIds: number[] }[]; reload: () => void }) {
+  const series = allSeries.find((s) => s.id === id)
   const [vols, setVols] = useState<Volume[]>(() => volCache.get(id) ?? []) // filled before the transition starts
   const [edit, setEdit] = useState(false)
   const [editVol, setEditVol] = useState<Volume | null>(null)
@@ -310,7 +311,7 @@ function SeriesDetail({ id, series, collections, reload }: { id: number; series?
         </div>
       </div>
       <Dialog open={edit} onClose={() => setEdit(false)} title="Edit series">
-        <SeriesEditor series={series} collections={collections} onDone={() => (setEdit(false), reload())} />
+        <SeriesEditor series={series} allSeries={allSeries} collections={collections} onDone={() => (setEdit(false), reload())} />
       </Dialog>
       <Dialog open={!!editVol} onClose={() => setEditVol(null)} title="Edit volume">
         {editVol && <VolumeEditor vol={editVol} onDone={() => (setEditVol(null), loadVols(), reload())} />}
@@ -319,7 +320,8 @@ function SeriesDetail({ id, series, collections, reload }: { id: number; series?
   )
 }
 
-function SeriesEditor({ series, collections, onDone }: { series: Series; collections: { id: number; name: string; seriesIds: number[] }[]; onDone: () => void }) {
+function SeriesEditor({ series, allSeries, collections, onDone }: { series: Series; allSeries: Series[]; collections: { id: number; name: string; seriesIds: number[] }[]; onDone: () => void }) {
+  const [mergeTarget, setMergeTarget] = useState('')
   const [title, setTitle] = useState(series.title)
   const [author, setAuthor] = useState(series.author ?? '')
   const [newCol, setNewCol] = useState('')
@@ -333,6 +335,27 @@ function SeriesEditor({ series, collections, onDone }: { series: Series; collect
       <Field label="Author">
         <Input className="jp" value={author} onChange={(e) => setAuthor(e.target.value)} />
       </Field>
+      {allSeries.length > 1 && (
+        <Field label="Merge into existing series">
+          <div className="flex gap-2">
+            <Select aria-label="Destination series" value={mergeTarget} onChange={(e) => setMergeTarget(e.target.value)}>
+              <option value="">Choose series…</option>
+              {allSeries.filter((s) => s.id !== series.id).map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
+            </Select>
+            <Button disabled={!mergeTarget} onClick={async () => {
+              const target = allSeries.find((s) => s.id === Number(mergeTarget))
+              if (!target || !confirm(`Move all volumes from “${series.title}” into “${target.title}” and combine their library entries?`)) return
+              const moved = await attempt(() => api('library.mergeSeries', series.id, target.id), 'Series merged')
+              if (moved !== undefined) {
+                volCache.delete(series.id)
+                volCache.delete(target.id)
+                useStore.setState({ seriesId: null })
+                onDone()
+              }
+            }}>Merge</Button>
+          </div>
+        </Field>
+      )}
       <div className="flex gap-2">
         <Button
           onClick={async () => {
