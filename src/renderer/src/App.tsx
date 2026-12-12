@@ -106,6 +106,9 @@ export function App() {
   const st = useStore()
   const { settings, view, leftOpen, rightOpen, focusMode } = st
   const [dragging, setDragging] = useState(false)
+  // dragover repeats every ~50 ms while a file is over the window; dragleave is unreliable (it fires per child element, and not at all
+  // when the drag leaves over the title bar or is cancelled with Esc), so the overlay hides itself once dragover stops.
+  const dragTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const [importPath, setImportPath] = useState<string | null>(null)
   const loaded = useRef(false)
 
@@ -212,11 +215,13 @@ export function App() {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault()
           setDragging(true)
+          clearTimeout(dragTimer.current)
+          dragTimer.current = setTimeout(() => setDragging(false), 300)
         }
       }}
-      onDragLeave={(e) => e.currentTarget === e.target && setDragging(false)}
       onDrop={(e) => {
         e.preventDefault()
+        clearTimeout(dragTimer.current)
         setDragging(false)
         const f = e.dataTransfer.files[0]
         if (f) setImportPath(window.junko.pathForFile(f))
