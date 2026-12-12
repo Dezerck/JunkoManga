@@ -123,6 +123,19 @@ All five phases are implemented. The end-to-end acceptance run passes on real ra
 | 19 | 1,996 original files unchanged (size, mtime, SHA-1) | pass |
 | 20 | Windows executable built and launched | see Packaging |
 
+Run 4 (`--no-build --skip-anki`, same day) added a CBZ check: a `.cbz` built from copies of three pages, stored out of order, imports as an archive volume with sorted pages that load through `junko://page`. Result: 23 passed, AnkiConnect skipped by flag.
+
 The Anki test used the deck "JunkoManga Test" and deleted its notes afterwards. An earlier run (before the note-type-id fix) left an empty extra note type, "JunkoManga Sentence Mining+", in Anki. It holds no notes and can be deleted in Anki under *Tools › Manage Note Types*.
 
-**Packaging**: see the section below; it is updated after each build.
+## Packaging (acceptance item 20)
+
+`npm run dist` → `dist/JunkoManga-Setup-1.0.0.exe` (NSIS, per-user, 167 MB) and `dist/JunkoManga-Portable-1.0.0.exe`. **Not code-signed** (no certificate configured; electron-builder skipped signing).
+
+`npm run verify:packaged` (scripts/verify-packaged.mjs), 10/10 passed on both `dist/win-unpacked` and a silent install of the NSIS installer (`/S /D=…`, then uninstalled with `Uninstall JunkoManga.exe /S`). It covers:
+- bundled `uv.exe`, the OCR worker script and the license files;
+- the kuromoji dictionary unpacked from asar;
+- the first-run setup window;
+- dictionary download plus import through the worker thread inside `app.asar`;
+- tokenizer and deinflection;
+- OCR of a real page on CUDA through the packaged worker (8 regions);
+- no renderer errors.

@@ -190,6 +190,8 @@ function SeriesDetail({ id, series, collections, reload }: { id: number; series?
                   >
                     Missing — relocate…
                   </button>
+                ) : v.lastReadAt == null ? (
+                  `${v.pageCount} pages · unread`
                 ) : (
                   `${v.progressIdx + 1} / ${v.pageCount} pages`
                 )}
