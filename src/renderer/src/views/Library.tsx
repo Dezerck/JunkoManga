@@ -114,7 +114,7 @@ const Cover = ({ pageId, custom, className }: { pageId: number | null; custom?: 
     </div>
   )
 
-export function Library({ onImport }: { onImport?: (p: string) => void }) {
+export function Library({ onImport }: { onImport?: (p: string, series?: string) => void }) {
   const { series, reload } = useLibrary()
   const seriesId = useStore((s) => s.seriesId)
   const [q, setQ] = useState('')
@@ -122,9 +122,9 @@ export function Library({ onImport }: { onImport?: (p: string) => void }) {
   const [collections, setCollections] = useState<{ id: number; name: string; seriesIds: number[] }[]>([])
   useEffect(() => void api('library.collections').then(setCollections), [series])
 
-  const pick = async (kind: 'folder' | 'archive'): Promise<void> => {
+  const pick = async (kind: 'folder' | 'archive', series?: string): Promise<void> => {
     const p = kind === 'folder' ? await api('dialog.openFolder', 'Choose a manga folder (one volume or a parent folder of volumes)') : await api('dialog.openFile', [{ name: 'Comic archives', extensions: ['cbz', 'zip'] }])
-    if (p) onImport?.(p)
+    if (p) onImport?.(p, series)
   }
 
   const shown = useMemo(() => {
@@ -144,7 +144,7 @@ export function Library({ onImport }: { onImport?: (p: string) => void }) {
     if (!seriesId && scroller.current) scroller.current.scrollTop = libraryScroll
   }, [seriesId, series.length > 0])
 
-  if (seriesId) return <SeriesDetail id={seriesId} allSeries={series} collections={collections} reload={reload} />
+  if (seriesId) return <SeriesDetail id={seriesId} allSeries={series} collections={collections} reload={reload} onImport={pick} />
 
   return (
     <div className="flex h-full flex-col" data-library>
@@ -225,7 +225,7 @@ export function Library({ onImport }: { onImport?: (p: string) => void }) {
   )
 }
 
-function SeriesDetail({ id, allSeries, collections, reload }: { id: number; allSeries: Series[]; collections: { id: number; name: string; seriesIds: number[] }[]; reload: () => void }) {
+function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: number; allSeries: Series[]; collections: { id: number; name: string; seriesIds: number[] }[]; reload: () => void; onImport: (kind: 'folder' | 'archive', series: string) => void }) {
   const series = allSeries.find((s) => s.id === id)
   const [vols, setVols] = useState<Volume[]>(() => volCache.get(id) ?? []) // filled before the transition starts
   const [edit, setEdit] = useState(false)
@@ -258,6 +258,12 @@ function SeriesDetail({ id, allSeries, collections, reload }: { id: number; allS
         <div className="flex-1" />
         <Button variant="ghost" onClick={() => setEdit(true)}>
           <Pencil size={14} /> Edit
+        </Button>
+        <Button variant="ghost" onClick={() => onImport('archive', series.title)}>
+          <FileArchive size={14} /> Add CBZ
+        </Button>
+        <Button variant="ghost" onClick={() => onImport('folder', series.title)}>
+          <FolderInput size={14} /> Add volumes
         </Button>
         <Button
           onClick={async () => {

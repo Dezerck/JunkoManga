@@ -110,6 +110,7 @@ export function App() {
   // when the drag leaves over the title bar or is cancelled with Esc), so the overlay hides itself once dragover stops.
   const dragTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const [importPath, setImportPath] = useState<string | null>(null)
+  const [importSeries, setImportSeries] = useState<string | null>(null)
   const loaded = useRef(false)
 
   useEffect(() => {
@@ -205,7 +206,7 @@ export function App() {
       main = <SettingsView />
       break
     default:
-      main = <Library onImport={setImportPath} />
+      main = <Library onImport={(p, series) => (setImportSeries(series ?? null), setImportPath(p))} />
   }
 
   return (
@@ -224,7 +225,7 @@ export function App() {
         clearTimeout(dragTimer.current)
         setDragging(false)
         const f = e.dataTransfer.files[0]
-        if (f) setImportPath(window.junko.pathForFile(f))
+        if (f) (setImportSeries(null), setImportPath(window.junko.pathForFile(f)))
       }}
     >
       {!focusMode && (
@@ -283,7 +284,7 @@ export function App() {
           <div className="rounded-xl bg-raised px-6 py-4 text-sm shadow-xl">Drop a manga folder or .cbz to import</div>
         </div>
       )}
-      <ImportDialog path={importPath} onClose={() => setImportPath(null)} />
+      <ImportDialog path={importPath} series={importSeries} onClose={() => setImportPath(null)} />
       <Dialogs />
       <SetupWizard />
       <div className="pointer-events-none fixed bottom-4 left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2" role="status" aria-live="polite">

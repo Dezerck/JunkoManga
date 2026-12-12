@@ -14,7 +14,8 @@ interface Row {
   skipDuplicateCover: boolean
 }
 
-export function ImportDialog({ path, onClose }: { path: string | null; onClose: () => void }) {
+/** `series`: import into this existing series (from its page) instead of the names guessed from the folders. */
+export function ImportDialog({ path, series, onClose }: { path: string | null; series?: string | null; onClose: () => void }) {
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [rows, setRows] = useState<Row[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -29,11 +30,11 @@ export function ImportDialog({ path, onClose }: { path: string | null; onClose: 
     api('library.scan', path)
       .then((p) => {
         setPlan(p)
-        setRows(p.volumes.map((v) => ({ include: v.duplicateOf == null, seriesTitle: v.seriesTitle, number: v.number?.toString() ?? '', skipDuplicateCover: false })))
+        setRows(p.volumes.map((v) => ({ include: v.duplicateOf == null, seriesTitle: series || v.seriesTitle, number: v.number?.toString() ?? '', skipDuplicateCover: false })))
       })
       .catch((e) => setError((e as Error).message))
       .finally(() => setBusy(false))
-  }, [path])
+  }, [path, series])
 
   const setAllSeries = (title: string): void => setRows((r) => r.map((x) => ({ ...x, seriesTitle: title })))
   const commit = async (): Promise<void> => {
