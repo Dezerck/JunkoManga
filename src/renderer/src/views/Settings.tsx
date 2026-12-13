@@ -39,7 +39,10 @@ const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   search: 'Dictionary search',
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out',
-  zoomReset: 'Reset zoom'
+  zoomReset: 'Reset zoom',
+  spreadLink: 'Join pages into a spread (pages on screen, or with the next page)',
+  spreadLinkPrev: 'Join with the previous page',
+  spreadUnlink: 'Unlink spread'
 }
 const prettyKey = (c: string): string => c.replace(/Key([A-Z])/g, '$1').replace(/Digit(\d)/g, '$1').replace('Equal', '+').replace('Minus', '−').replace('Arrow', '')
 

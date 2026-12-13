@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import * as CM from '@radix-ui/react-context-menu'
 import {
@@ -15,6 +16,7 @@ import {
   buildUnits, isLandscape, resolveSpreads, spreadLayout, type LayoutPart, type SeamAdjust, type SpreadAction, type SpreadLink, type SpreadRow, type Unit
 } from '../../../shared/spread'
 import type { OcrRegion, Page, Rect, Volume } from '../../../shared/types'
+import type { ShortcutAction } from '../../../shared/settings'
 
 const MIN_Z = 0.25
 const MAX_Z = 6
@@ -48,6 +50,8 @@ export function Reader() {
   const [spreadRows, setSpreadRows] = useState<SpreadRow[]>([])
   const [detecting, setDetecting] = useState<{ done: number; total: number } | null>(null)
   const [spreadPanel, setSpreadPanel] = useState(false)
+  const spreadBtn = useRef<HTMLDivElement>(null)
+  const spreadKey = useRef<(a: ShortcutAction) => unknown>(() => undefined)
   const box = useRef<HTMLDivElement>(null)
   const vscroll = useRef<HTMLDivElement>(null)
   const turned = useRef(0)
@@ -348,6 +352,10 @@ export function Reader() {
             return zoomAt(1 / 1.2)
           case 'zoomReset':
             return resetView()
+          case 'spreadLink':
+          case 'spreadLinkPrev':
+          case 'spreadUnlink':
+            return spreadKey.current(a)
         }
       }),
     [step, rtl, mode, zoom, pan, size, page, drawing, editing, zoomAt, resetView, clampPan, spreadPanel]
@@ -430,6 +438,27 @@ export function Reader() {
   }
   const first = pages[visible[0]]
   const last = pages[visible[visible.length - 1]]
+  // Spread shortcuts act on the pages on screen, so they are set up after those are known.
+  spreadKey.current = (key) => {
+    switch (key) {
+      case 'spreadLink': {
+        const pair = unit.pages.length === 2 && !unit.link
+        const [a, b] = pair ? [pages[unit.pages[0]], pages[unit.pages[1]]] : [last, last && pages[last.idx + 1]]
+        if (!a || !b) return toast('info', 'There is no next page to join.')
+        return spreadDo(a, b, { kind: 'link' }, `Joined pages ${a.idx + 1}–${b.idx + 1}`)
+      }
+      case 'spreadLinkPrev': {
+        const a = first && pages[first.idx - 1]
+        if (!a) return toast('info', 'There is no previous page to join.')
+        return spreadDo(a, first, { kind: 'link' }, `Joined pages ${a.idx + 1}–${first.idx + 1}`)
+      }
+      case 'spreadUnlink': {
+        const l = unit.link
+        if (!l) return toast('info', 'These pages are not joined as a spread.')
+        return spreadDo(pages.find((p) => p.id === l.firstPageId), pages.find((p) => p.id === l.secondPageId), { kind: 'unlink' }, 'Spread unlinked')
+      }
+    }
+  }
   const linkOf = (i: number): SpreadLink | undefined => units.find((u) => u.pages.includes(i))?.link
   const suggestion = visible
     .flatMap((i) => [pages[i - 1], pages[i]])
@@ -483,12 +512,13 @@ export function Reader() {
               <Expand size={15} />
             </IconButton>
           )}
-          <div className="relative">
-            <IconButton label="Double-page spread" active={spreadPanel || !!unit.link} aria-expanded={spreadPanel} onClick={() => setSpreadPanel((o) => !o)}>
+          <div ref={spreadBtn}>
+            <IconButton label="Double-page spread (L join, U unlink)" active={spreadPanel || !!unit.link} aria-expanded={spreadPanel} onClick={() => setSpreadPanel((o) => !o)}>
               <Columns2 size={15} />
             </IconButton>
-            {spreadPanel && (
+            {spreadPanel && createPortal(
               <SpreadPanel
+                anchor={spreadBtn.current?.getBoundingClientRect()}
                 pages={pages}
                 unit={unit}
                 first={first}
@@ -500,7 +530,8 @@ export function Reader() {
                 onAct={spreadDo}
                 onSeam={setSeam}
                 onClose={() => setSpreadPanel(false)}
-              />
+              />,
+              document.body
             )}
           </div>
           <span className="mx-1 h-5 w-px bg-line" />
@@ -678,6 +709,7 @@ type SpreadDo = (a: Page | undefined, b: Page | undefined, action: SpreadAction,
 
 /** Spread controls for the pages on screen: link, unlink, swap, reset, seam correction and the auto-detect switch. */
 function SpreadPanel(props: {
+  anchor?: DOMRect
   pages: Page[]
   unit: Unit
   first?: Page
@@ -716,7 +748,7 @@ function SpreadPanel(props: {
   return (
     <>
       <div className="fixed inset-0 z-30" onClick={props.onClose} />
-      <div role="dialog" aria-label="Double-page spread" onKeyDown={(e) => e.key === 'Escape' && props.onClose()} className="absolute right-0 top-9 z-40 w-80 space-y-3 rounded-lg border border-line bg-raised p-3 text-xs shadow-xl fade-in">
+      <div role="dialog" aria-label="Double-page spread" onKeyDown={(e) => e.key === 'Escape' && props.onClose()} style={{ top: (props.anchor?.bottom ?? 48) + 4, right: Math.max(8, window.innerWidth - (props.anchor?.right ?? window.innerWidth - 8)) }} className="fixed z-40 w-80 space-y-3 rounded-lg border border-line bg-raised p-3 text-xs shadow-xl fade-in">
         <div className="text-[13px] font-semibold">Double-page spread</div>
         <p className="text-muted">{status}</p>
         <div className="grid grid-cols-2 gap-1.5">

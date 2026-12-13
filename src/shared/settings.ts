@@ -18,7 +18,10 @@ export const DEFAULT_SHORTCUTS = {
   search: 'Ctrl+KeyF',
   zoomIn: 'Ctrl+Equal',
   zoomOut: 'Ctrl+Minus',
-  zoomReset: 'Ctrl+Digit0'
+  zoomReset: 'Ctrl+Digit0',
+  spreadLink: 'KeyL',
+  spreadLinkPrev: 'Shift+KeyL',
+  spreadUnlink: 'KeyU'
 }
 
 export type ShortcutAction = keyof typeof DEFAULT_SHORTCUTS
