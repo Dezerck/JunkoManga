@@ -1,11 +1,11 @@
 import { create } from 'zustand'
 import { api } from './api'
 import { DEFAULT_SETTINGS, type Settings, type ShortcutAction } from '../../shared/settings'
-import type { OcrQueueState, OcrRegion, Page, Volume } from '../../shared/types'
+import type { OcrQueueState, OcrRegion, Page, Rect, Volume } from '../../shared/types'
 import type { SpreadSource } from '../../shared/spread'
 
 export type View = 'library' | 'continue' | 'reader' | 'novel' | 'vocab' | 'sentences' | 'bookmarks' | 'anki' | 'stats' | 'settings'
-export type RightTab = 'dict' | 'analysis' | 'vocab' | 'sentences'
+export type RightTab = 'dict' | 'analysis' | 'characters' | 'vocab' | 'sentences'
 
 export interface ReaderContext {
   volume: Volume
@@ -32,6 +32,8 @@ interface State {
   ctx: ReaderContext | null
   region: OcrRegion | null // selected speech bubble
   lookup: { text: string; base: string | null; nonce: number } | null
+  nameQuery: { text: string; context?: string; offset?: number; nonce: number } | null // a selection made while Characters is open
+  portraitCrop: { pageId: number | null; rect: Rect | null } | null // the portrait rectangle being drawn on the page
   rightTab: RightTab
   rightOpen: boolean
   leftOpen: boolean
@@ -47,6 +49,7 @@ interface State {
   selectRegion: (r: OcrRegion | null) => void
   joinRegion: (r: OcrRegion) => void
   lookUp: (text: string, base?: string | null) => void
+  pickText: (text: string, base?: string | null, context?: string, offset?: number) => void
   toast: (kind: Toast['kind'], text: string) => void
   refreshSaved: () => Promise<void>
 }
@@ -64,6 +67,8 @@ export const useStore = create<State>((set, get) => ({
   ctx: null,
   region: null,
   lookup: null,
+  nameQuery: null,
+  portraitCrop: null,
   rightTab: 'dict',
   rightOpen: true,
   leftOpen: true,
@@ -93,6 +98,12 @@ export const useStore = create<State>((set, get) => ({
   },
   selectRegion: (region) => set({ region, ...(region ? { rightTab: get().rightTab === 'dict' ? 'analysis' : get().rightTab } : {}) }),
   lookUp: (text, base = null) => set({ lookup: { text, base, nonce: Date.now() }, rightTab: 'dict', rightOpen: true }),
+  // Clicking or selecting text in a manga bubble: name lookup while the Characters tab is showing, otherwise the dictionary.
+  pickText: (text, base = null, context, offset) => {
+    const s = get()
+    if (s.view === 'reader' && s.rightTab === 'characters' && s.rightOpen && !s.focusMode) set({ nameQuery: { text, context, offset, nonce: Date.now() } })
+    else s.lookUp(text, base)
+  },
   toast: (kind, text) => {
     const id = ++toastId
     set({ toasts: [...get().toasts, { id, kind, text }] })

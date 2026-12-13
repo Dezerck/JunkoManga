@@ -51,6 +51,8 @@ body {
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--bg-hover); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
+[role="tablist"]::-webkit-scrollbar { height: 4px; }
+[role="tablist"]::-webkit-scrollbar-thumb { border-width: 1px; }
 *:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
 ruby rt { font-size: 0.55em; color: var(--text-muted); }
 .region { position: absolute; border-radius: 4px; transition: background-color .12s, box-shadow .12s; cursor: pointer; }

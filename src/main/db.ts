@@ -90,6 +90,17 @@ const MIGRATIONS: string[] = [
   CREATE TABLE novel_series(name TEXT PRIMARY KEY, cover TEXT);
   CREATE TABLE collection_novels(collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE, series TEXT NOT NULL,
     PRIMARY KEY(collection_id, series));
+  `,
+  // Characters for name lookup, per series. Facts carry the reading position they become visible from
+  // (null = the character's first appearance), so earlier pages never show later details.
+  `
+  CREATE TABLE characters(id INTEGER PRIMARY KEY, series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    volume_id INTEGER NOT NULL, page_idx INTEGER NOT NULL, created_at INTEGER NOT NULL);
+  CREATE INDEX ix_characters_series ON characters(series_id);
+  CREATE TABLE character_facts(id INTEGER PRIMARY KEY, character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, value TEXT NOT NULL, reading TEXT NOT NULL DEFAULT '', romaji TEXT NOT NULL DEFAULT '',
+    volume_id INTEGER, page_idx INTEGER, created_at INTEGER NOT NULL);
+  CREATE INDEX ix_character_facts ON character_facts(character_id);
   `
 ]
 

@@ -35,7 +35,7 @@ export function useAnalysis(text: string | null): { tokens: AnalyzedToken[] | nu
  * span of characters with the mouse looks up the selection; hovering shows the top gloss (Yomitan-style).
  */
 export function TokenLine({ text, tokens, large, activeBase }: { text: string; tokens: AnalyzedToken[] | null; large?: boolean; activeBase?: string | null }) {
-  const { lookUp, settings } = useStore()
+  const { pickText, settings } = useStore()
   const [hover, setHover] = useState<{ t: AnalyzedToken; x: number; y: number } | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const ref = useRef<HTMLDivElement>(null)
@@ -43,7 +43,7 @@ export function TokenLine({ text, tokens, large, activeBase }: { text: string; t
   const onMouseUp = (): void => {
     const sel = window.getSelection()
     const s = sel?.toString().trim()
-    if (s && ref.current?.contains(sel!.anchorNode)) lookUp(s)
+    if (s && ref.current?.contains(sel!.anchorNode)) pickText(s)
   }
 
   return (
@@ -55,7 +55,7 @@ export function TokenLine({ text, tokens, large, activeBase }: { text: string; t
               <span
                 key={i}
                 data-base={t.base}
-                onClick={() => !window.getSelection()?.toString() && lookUp(t.surface, t.base)}
+                onClick={() => !window.getSelection()?.toString() && pickText(t.surface, t.base, text, tokens.slice(0, i).reduce((n, x) => n + x.surface.length, 0))}
                 onMouseEnter={(e) => {
                   if (!settings.hoverDictionary || !t.gloss) return
                   const r = (e.currentTarget as HTMLElement).getBoundingClientRect()

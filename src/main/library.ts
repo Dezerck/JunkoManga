@@ -394,6 +394,7 @@ export function mergeSeries(sourceId: number, targetId: number): number {
         (SELECT p.id FROM pages p JOIN volumes v ON v.id=p.volume_id WHERE v.series_id=?)`).run(target.title, sourceId)
     }
     const moved = db.prepare('UPDATE volumes SET series_id=? WHERE series_id=?').run(targetId, sourceId).changes
+    db.prepare('UPDATE characters SET series_id=? WHERE series_id=?').run(targetId, sourceId)
     db.prepare('DELETE FROM series WHERE id=?').run(sourceId)
     return moved
   })()

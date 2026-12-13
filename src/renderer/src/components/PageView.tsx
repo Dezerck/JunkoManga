@@ -40,6 +40,8 @@ export function PageView({ page, width, height, regions, showOverlay, drawing, f
   const ref = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState<Rect | null>(null)
   const [failed, setFailed] = useState(false)
+  const crop = useStore((s) => s.portraitCrop) // Characters › Change portrait: draw, then adjust a rectangle
+  const drawNow = drawing || (!!crop && !crop.rect)
 
   // Not clamped to this page: a box may run on into the other page of a spread (the reader splits it per page).
   const norm = (e: React.PointerEvent): { x: number; y: number } => {
@@ -104,7 +106,7 @@ export function PageView({ page, width, height, regions, showOverlay, drawing, f
             </CM.Portal>
           </CM.Root>
         ))}
-      {drawing && (
+      {drawNow && (
         <div
           className="absolute inset-0 z-10 cursor-crosshair bg-accent/5"
           onPointerDown={(e) => {
@@ -124,13 +126,73 @@ export function PageView({ page, width, height, regions, showOverlay, drawing, f
             setDraft({ x: Math.min(sx, p.x), y: Math.min(sy, p.y), w: Math.abs(p.x - sx), h: Math.abs(p.y - sy) })
           }}
           onPointerUp={() => {
-            if (draft && draft.w > 0.01 && draft.h > 0.01) onDraw(draft)
+            if (draft && draft.w > 0.01 && draft.h > 0.01) {
+              if (crop) useStore.setState({ portraitCrop: { pageId: page.id, rect: draft } })
+              else onDraw(draft)
+            }
             setDraft(null)
           }}
         >
           {draft && <div className="absolute border-2 border-dashed border-accent bg-accent/10" style={{ left: `${draft.x * 100}%`, top: `${draft.y * 100}%`, width: `${draft.w * 100}%`, height: `${draft.h * 100}%` }} />}
         </div>
       )}
+      {crop?.rect && crop.pageId === page.id && <CropBox rect={crop.rect} frame={ref} />}
+    </div>
+  )
+}
+
+/** The portrait rectangle: drag to move, drag a corner to resize; arrow keys move it, Shift+arrows resize. */
+function CropBox({ rect, frame }: { rect: Rect; frame: React.RefObject<HTMLDivElement | null> }) {
+  const set = (r: Rect): void => {
+    if (r.w >= 0.02 && r.h >= 0.02) useStore.setState({ portraitCrop: { pageId: useStore.getState().portraitCrop?.pageId ?? null, rect: r } })
+  }
+  const drag = (mode: string) => (e: React.PointerEvent): void => {
+    e.stopPropagation()
+    e.preventDefault()
+    const box = frame.current!.getBoundingClientRect()
+    const start = { x: e.clientX, y: e.clientY }
+    const move = (ev: PointerEvent): void => {
+      const dx = (ev.clientX - start.x) / box.width
+      const dy = (ev.clientY - start.y) / box.height
+      let { x, y, w, h } = rect
+      if (mode === 'move') (x += dx), (y += dy)
+      if (mode.includes('w')) (x += dx), (w -= dx)
+      if (mode.includes('e')) w += dx
+      if (mode.includes('n')) (y += dy), (h -= dy)
+      if (mode.includes('s')) h += dy
+      set({ x, y, w, h })
+    }
+    const up = (): void => (window.removeEventListener('pointermove', move), window.removeEventListener('pointerup', up))
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+  const pct = (v: number): string => `${v * 100}%`
+  return (
+    <div
+      role="group"
+      tabIndex={0}
+      aria-label="Portrait crop. Arrow keys move it, Shift and arrow keys resize it."
+      data-portrait-crop
+      className="absolute z-20 cursor-move border-2 border-accent bg-accent/10 outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+      style={{ left: pct(rect.x), top: pct(rect.y), width: pct(rect.w), height: pct(rect.h) }}
+      onPointerDown={drag('move')}
+      onKeyDown={(e) => {
+        const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+        if (!d) return
+        e.preventDefault()
+        e.stopPropagation()
+        const [dx, dy] = d.map((v) => v * 0.01)
+        set(e.shiftKey ? { ...rect, w: rect.w + dx, h: rect.h + dy } : { ...rect, x: rect.x + dx, y: rect.y + dy })
+      }}
+    >
+      {['nw', 'ne', 'sw', 'se'].map((c) => (
+        <span
+          key={c}
+          onPointerDown={drag(c)}
+          className="absolute h-3 w-3 rounded-sm border-2 border-accent bg-raised"
+          style={{ [c[0] === 'n' ? 'top' : 'bottom']: -7, [c[1] === 'w' ? 'left' : 'right']: -7, cursor: c === 'nw' || c === 'se' ? 'nwse-resize' : 'nesw-resize' }}
+        />
+      ))}
     </div>
   )
 }

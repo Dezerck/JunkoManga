@@ -114,6 +114,11 @@ export function registerProtocol(): void {
 
 /** Crops a normalized rect from a page and saves it as JPEG under media/context. Returns the media-relative path. */
 export async function saveCrop(pageId: number, rect: Rect, quality: number, maxWidth: number): Promise<string> {
+  return writeContext(await pageCropImage(pageId, rect), quality, maxWidth)
+}
+
+/** The part of one page under a normalized rect. */
+export async function pageCropImage(pageId: number, rect: Rect): Promise<Electron.NativeImage> {
   const img = nativeImage.createFromBuffer(await pageBuffer(pageId))
   const { width: W, height: H } = img.getSize()
   if (!W || !H) throw new Error('Could not decode the page image')
@@ -122,7 +127,7 @@ export async function saveCrop(pageId: number, rect: Rect, quality: number, maxW
   const w = Math.min(W - x, Math.round(rect.w * W))
   const h = Math.min(H - y, Math.round(rect.h * H))
   if (w < 8 || h < 8) throw new Error('The crop is too small')
-  return writeContext(img.crop({ x, y, width: w, height: h }), quality, maxWidth)
+  return img.crop({ x, y, width: w, height: h })
 }
 
 async function writeContext(img: Electron.NativeImage, quality: number, maxWidth: number): Promise<string> {

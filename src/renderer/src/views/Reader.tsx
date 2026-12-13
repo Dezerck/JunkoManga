@@ -51,6 +51,7 @@ export function Reader() {
   const [detecting, setDetecting] = useState<{ done: number; total: number } | null>(null)
   const [spreadPanel, setSpreadPanel] = useState(false)
   const spreadBtn = useRef<HTMLDivElement>(null)
+  const portraitCrop = useStore((s) => s.portraitCrop)
   const spreadKey = useRef<(a: ShortcutAction) => unknown>(() => undefined)
   const box = useRef<HTMLDivElement>(null)
   const vscroll = useRef<HTMLDivElement>(null)
@@ -342,6 +343,7 @@ export function Reader() {
           case 'selectRegion':
             return setDrawing((d) => !d)
           case 'dismiss':
+            if (s.portraitCrop) return useStore.setState({ portraitCrop: null })
             if (spreadPanel) return setSpreadPanel(false)
             if (drawing) return setDrawing(false)
             if (editing) return setEditing(false)
@@ -396,7 +398,7 @@ export function Reader() {
       height={h}
       lazy={lazy}
       regions={spill.length ? [...(regions[p.id] ?? []), ...spill] : regions[p.id] ?? []}
-      showOverlay={showOverlay}
+      showOverlay={showOverlay && !portraitCrop}
       drawing={drawing}
       flashId={flashId}
       onSelect={(r) => {
@@ -659,15 +661,15 @@ export function Reader() {
               <Badge tone="warn">OCR not set up — Settings › OCR</Badge>
             </div>
           )}
-          {drawing && (
+          {(drawing || portraitCrop) && (
             <div className="absolute left-1/2 top-3 -translate-x-1/2">
-              <Badge tone="accent">Drag a rectangle around text · Esc to cancel</Badge>
+              <Badge tone="accent">{drawing ? 'Drag a rectangle around text' : 'Drag a rectangle around the face, then adjust its corners'} · Esc to cancel</Badge>
             </div>
           )}
         </div>
       )}
 
-      {region && visible.some((i) => pages[i]?.id === region.pageId) && (
+      {region && !portraitCrop && visible.some((i) => pages[i]?.id === region.pageId) && (
         <RegionCard
           region={region}
           layoutKey={`${zoom}:${pan.x}:${pan.y}:${size.w}:${size.h}:${idx}:${unitKey}`}

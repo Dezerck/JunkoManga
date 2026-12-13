@@ -22,6 +22,7 @@ import type { SpreadAction, SpreadSource } from '../shared/spread'
 import { dataDir, mediaDir, thumbDir, tmpDir } from './db'
 import { learnReadings } from './readings'
 import * as novels from './novels'
+import * as characters from './characters'
 import { modelFields, ensureModel } from './anki'
 import { defaultTemplates } from './anki/notes'
 import type { Rect, SetupStatus } from '../shared/types'
@@ -234,6 +235,12 @@ export const handlers = {
       ? saveSpreadCrop(spread, rect, s.contextImageQuality, s.contextImageMaxWidth)
       : saveCrop(Number(pageId), rect, s.contextImageQuality, s.contextImageMaxWidth)
   },
+
+  // characters (name lookup in the manga reader)
+  'characters.at': (at: { volumeId: number; pageIdx: number }) => characters.charactersAt(at),
+  'characters.save': (input: characters.CharacterInput) => characters.saveCharacter(input),
+  'characters.addPortrait': (id: number, at: { volumeId: number; pageIdx: number }, src: characters.PortraitSource) => characters.addPortrait(Number(id), at, src),
+  'characters.previewImage': (file: string) => characters.previewImage(String(file)),
 
   // double-page spreads
   'spreads.list': (volumeId: number) => spreads.listSpreads(Number(volumeId)),

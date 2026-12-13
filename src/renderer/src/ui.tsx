@@ -127,14 +127,14 @@ export function Progress({ value }: { value: number | null }) {
 
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { id: T; label: string }[] }) {
   return (
-    <div role="tablist" className="flex gap-0.5 rounded-lg bg-sunken p-0.5">
+    <div role="tablist" className="flex gap-0.5 overflow-x-auto rounded-lg bg-sunken p-0.5">
       {items.map((i) => (
         <button
           key={i.id}
           role="tab"
           aria-selected={value === i.id}
           onClick={() => onChange(i.id)}
-          className={cx('flex-1 rounded-md px-2 py-1 text-xs font-medium transition-colors', value === i.id ? 'bg-raised text-fg shadow-sm' : 'text-muted hover:text-fg')}
+          className={cx('flex-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium transition-colors', value === i.id ? 'bg-raised text-fg shadow-sm' : 'text-muted hover:text-fg')}
         >
           {i.label}
         </button>

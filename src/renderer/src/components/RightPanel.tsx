@@ -5,6 +5,7 @@ import { api, mediaUrl } from '../api'
 import { openSource, regionText, useStore, type RightTab } from '../store'
 import { Badge, Button, cx, Input, Tabs } from '../ui'
 import { TokenLine, useAnalysis } from './TokenLine'
+import { CharactersTab } from './Characters'
 import type { DictEntry, LookupResult, SavedSentence, VocabEntry } from '../../../shared/types'
 import type { AiExplanation } from '../../../main/ai'
 
@@ -14,7 +15,10 @@ export const POS_EN: Record<string, string> = {
 }
 
 export function RightPanel() {
-  const tab = useStore((s) => s.rightTab)
+  const inReader = useStore((s) => s.view === 'reader')
+  const chosen = useStore((s) => s.rightTab)
+  // Characters is for the manga reader; elsewhere the panel shows the dictionary.
+  const tab = chosen === 'characters' && !inReader ? 'dict' : chosen
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-line p-2">
@@ -24,6 +28,7 @@ export function RightPanel() {
           items={[
             { id: 'dict', label: 'Dictionary' },
             { id: 'analysis', label: 'Sentence' },
+            ...(inReader ? [{ id: 'characters' as const, label: 'Characters' }] : []),
             { id: 'vocab', label: 'Vocabulary' },
             { id: 'sentences', label: 'Saved' }
           ]}
@@ -32,6 +37,7 @@ export function RightPanel() {
       <div className="min-h-0 flex-1 overflow-auto">
         {tab === 'dict' && <DictionaryTab />}
         {tab === 'analysis' && <AnalysisTab />}
+        {tab === 'characters' && <CharactersTab />}
         {tab === 'vocab' && <RecentVocab />}
         {tab === 'sentences' && <RecentSentences />}
       </div>
