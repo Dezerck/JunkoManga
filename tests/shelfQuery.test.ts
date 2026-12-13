@@ -9,7 +9,7 @@ const first: Series = {
 const other = { ...first, id: 2, title: 'Book 2', favorite: false, pagesRead: 5, lastReadAt: 34 }
 const novel: Novel = {
   id: 1, title: 'Ｒｅ：ゼロ', author: '長月', source: 'web', cover: null, location: '',
-  chapterCount: 20, chapterIdx: 4, position: .5, lastReadAt: 14
+  chapterCount: 20, chapterIdx: 4, position: .5, lastReadAt: 14, series: null, volume: null
 }
 
 describe('Library queries', () => {

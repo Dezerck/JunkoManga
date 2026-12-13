@@ -77,6 +77,13 @@ const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL, last_read_at INTEGER);
   CREATE TABLE novel_chapters(novel_id INTEGER NOT NULL REFERENCES novels(id) ON DELETE CASCADE, idx INTEGER NOT NULL,
     title TEXT NOT NULL DEFAULT '', part TEXT NOT NULL DEFAULT '', url TEXT, html TEXT, PRIMARY KEY(novel_id, idx));
+  `,
+  // Novel series (volumes imported from one folder) and novel bookmarks.
+  `
+  ALTER TABLE novels ADD COLUMN series TEXT;
+  ALTER TABLE novels ADD COLUMN volume REAL;
+  CREATE TABLE novel_bookmarks(id INTEGER PRIMARY KEY, novel_id INTEGER NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+    chapter_idx INTEGER NOT NULL, position REAL NOT NULL, snippet TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
   `
 ]
 

@@ -26,6 +26,21 @@ export interface Novel {
   chapterIdx: number
   position: number // 0..1 through the chapter
   lastReadAt: number | null
+  series: string | null // set for volumes imported together from a folder
+  volume: number | null
+}
+
+export interface NovelBookmark {
+  id: number
+  novelId: number
+  novelTitle: string
+  series: string | null
+  cover: string | null
+  chapterIdx: number
+  chapterTitle: string
+  position: number
+  snippet: string
+  createdAt: number
 }
 
 export interface NovelChapterInfo {

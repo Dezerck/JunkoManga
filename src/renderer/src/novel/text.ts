@@ -85,3 +85,22 @@ export function tokenAt(text: string, tokens: { surface: string }[], at: number)
   }
   return -1
 }
+
+/** "Tawakoto shirizu v01-10 epub" -> "Tawakoto shirizu": drop volume ranges, format words and brackets from a folder name. */
+export function seriesName(folder: string): string {
+  const name = folder
+    .replace(/[[(（【][^\])）】]*[\])）】]/g, ' ')
+    .replace(/\b(epub|pdf|txt|novels?|light ?novels?|ln)\b/gi, ' ')
+    .replace(/\b(v|vol\.?|volumes?)\s*\d+(\s*[-~〜]\s*\d+)?\b/gi, ' ')
+    .replace(/(第?\d+\s*[-~〜]\s*\d+\s*巻|全\d+巻)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return name || folder.trim()
+}
+
+/** The volume number at the start of a file name ("01 クビキリサイクル.epub" -> 1), or after "v"/"vol"/"第". */
+export function volumeNumber(file: string): number | null {
+  const name = file.replace(/^.*[\\/]/, '')
+  const m = name.match(/^\s*(\d+(?:\.\d+)?)\b/) ?? name.match(/(?:\bv|\bvol\.?\s*|第)(\d+(?:\.\d+)?)/i)
+  return m ? Number(m[1]) : null
+}

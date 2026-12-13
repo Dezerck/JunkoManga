@@ -8,7 +8,7 @@ import type { Novel, Series, Volume } from '../../../shared/types'
 import type { CoverStyle } from '../../../shared/settings'
 import { BookFace, CollectionStrip, NoMatches, ReadAction, seriesCover, Shelf, ShelfHeader } from '../components/Shelf'
 import { fraction, initialQuery, shelfItems, type ShelfQuery, type Collection } from '../shelfQuery'
-import { importNovelFile, importNovelUrl, NOVEL_FILTERS } from '../novel/import'
+import { importNovelFile, importNovelFolder, importNovelUrl, NOVEL_FILTERS } from '../novel/import'
 
 function useLibrary(): { series: Series[]; reload: () => void } {
   const [series, setSeries] = useState<Series[]>([])
@@ -163,6 +163,7 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
   const [busy, setBusy] = useState<string | null>(null)
   const importFolder = useStore((s) => s.settings.importFolder)
   const covers = useStore((s) => s.settings.novelCovers)
+  const openSeries = useStore((s) => s.novelSeries)
   const load = useCallback(() => void api('novels.list').then(setNovels), [])
   useEffect(() => {
     load()
@@ -171,17 +172,46 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
   }, [load])
   useLayoutEffect(() => {
     const el = scroller.current
-    if (!el || !novels) return
+    if (!el || !novels || openSeries) return
     el.scrollTop = sectionScroll.novels
-  }, [novels !== null])
+  }, [novels !== null, openSeries])
   const rising = sectionRising()
   const shown = useMemo(() => shelfItems(novels ?? [], query), [novels, query])
+  // Volumes of one series share a single card, placed where its first matching volume sorts.
+  const entries = useMemo(() => {
+    const out: (Novel | { series: string; items: Novel[] })[] = []
+    const groups = new Map<string, Novel[]>()
+    for (const n of shown) {
+      if (!n.series) out.push(n)
+      else if (groups.has(n.series)) groups.get(n.series)!.push(n)
+      else groups.set(n.series, [n]), out.push({ series: n.series, items: groups.get(n.series)! })
+    }
+    return out
+  }, [shown])
+  const run = async (label: string, job: () => Promise<unknown>): Promise<void> => {
+    setBusy(label)
+    await attempt(job)
+    setBusy(null)
+  }
   const pickFile = async (): Promise<void> => {
     const p = await api('dialog.openFile', NOVEL_FILTERS, importFolder)
-    if (!p) return
-    setBusy('Importing…')
-    await attempt(() => importNovelFile(p))
-    setBusy(null)
+    if (p) await run('Importing…', () => importNovelFile(p))
+  }
+  const pickFolder = async (): Promise<void> => {
+    const p = await api('dialog.openFolder', 'Choose a folder of novel volumes (EPUB, PDF or TXT)', importFolder)
+    if (p) await run('Importing…', () => importNovelFolder(p, setBusy))
+  }
+  const remove = async (items: Novel[], name: string): Promise<void> => {
+    const what = items.length > 1 ? `the ${items.length} volumes of "${name}"` : `"${name}"`
+    if (!confirm(`Remove ${what} from the library? The files on disk are not touched; saved words and sentences are kept.`)) return
+    for (const n of items) await attempt(() => api('novels.delete', n.id))
+    load()
+  }
+  const read = (n: Novel): void => useStore.setState({ view: 'novel', novelId: n.id, focusMode: false })
+
+  if (openSeries && novels) {
+    const vols = novels.filter((n) => n.series === openSeries).sort((x, y) => (x.volume ?? 1e9) - (y.volume ?? 1e9) || x.title.localeCompare(y.title, 'ja'))
+    return <NovelSeries name={openSeries} vols={vols} read={read} remove={remove} />
   }
   return (
     <div className="library-screen" data-library-section="novels">
@@ -194,6 +224,9 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
         <Button variant="ghost" disabled={!!busy} onClick={() => setLinkOpen(true)}>
           <Globe size={14} /> Import from link
         </Button>
+        <Button disabled={!!busy} onClick={() => void pickFolder()}>
+          <FolderInput size={14} /> Import folder
+        </Button>
         <Button variant="primary" disabled={!!busy} onClick={() => void pickFile()}>
           <FileText size={14} /> Import EPUB / PDF / TXT
         </Button>
@@ -202,39 +235,102 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
         {novels && !novels.length ? (
           <div className={cx('shelf-message', rising && 'vt-rise')}>
             <Empty icon={<BookText size={36} />} title="No novels yet">
-              Import an EPUB, a PDF with text, or a TXT file (Aozora Bunko ruby like <span className="jp">｜漢字《かんじ》</span> becomes furigana), or paste a link to a web novel such as Syosetu. You can also drag a file onto this window.
+              Import an EPUB, a PDF with text, or a TXT file (Aozora Bunko ruby like <span className="jp">｜漢字《かんじ》</span> becomes furigana), a folder of volumes, or paste a link to a web novel such as Syosetu. You can also drag a file onto this window.
             </Empty>
           </div>
         ) : (
           <Shelf covers={covers}>
             {novels && !shown.length && <NoMatches reset={() => setQuery(initialQuery)} />}
-            {shown.map((n, i) => {
-              const read = (): void => useStore.setState({ view: 'novel', novelId: n.id, focusMode: false })
-              const info = n.lastReadAt ? `Chapter ${n.chapterIdx + 1} of ${n.chapterCount}` : `${n.chapterCount} chapter${n.chapterCount === 1 ? '' : 's'}`
-              return (
-                <div key={n.id} className={cx('book group', rising && 'vt-rise')} style={{ '--i': i } as React.CSSProperties} data-novel-card={n.id}>
-                  <button onClick={read} className="book-open" aria-label={`Read ${n.title}`} title={n.title}>
-                    <BookFace book={{ ...n, cover: n.cover ? mediaUrl(n.cover) : null, progress: fraction(n), info }} />
-                  </button>
-                  {covers.layout === 'detailed' && <ReadAction title={n.title} resume={!!n.lastReadAt} onClick={read} />}
-                  <IconButton
-                    label={`Remove ${n.title}`}
-                    className="book-remove"
-                    onClick={async () => {
-                      if (!confirm(`Remove "${n.title}" from the library? The file on disk is not touched; saved words and sentences are kept.`)) return
-                      await attempt(() => api('novels.delete', n.id))
-                      load()
-                    }}
-                  >
-                    <Trash2 size={13} />
-                  </IconButton>
-                </div>
-              )
+            {entries.map((e, i) => {
+              const style = { '--i': i } as React.CSSProperties
+              if ('items' in e) {
+                const vols = [...e.items].sort((x, y) => (x.volume ?? 1e9) - (y.volume ?? 1e9))
+                const last = [...e.items].sort((x, y) => (y.lastReadAt ?? 0) - (x.lastReadAt ?? 0))[0]
+                const progress = e.items.reduce((sum, n) => sum + fraction(n), 0) / e.items.length
+                const cover = vols.find((n) => n.cover)?.cover
+                const open = (): void => useStore.setState({ novelSeries: e.series })
+                return (
+                  <div key={'s:' + e.series} className={cx('book group', rising && 'vt-rise')} style={style} data-novel-series={e.series}>
+                    <button onClick={open} className="book-open" aria-label={`Open ${e.series}`} title={e.series}>
+                      <BookFace book={{ title: e.series, author: vols[0].author, cover: cover ? mediaUrl(cover) : null, progress, info: count(e.items.length, 'volume') }} />
+                    </button>
+                    {covers.layout === 'detailed' && last.lastReadAt && <ReadAction title={last.title} resume onClick={() => read(last)} />}
+                    <IconButton label={`Remove ${e.series}`} className="book-remove" onClick={() => void remove(e.items, e.series)}>
+                      <Trash2 size={13} />
+                    </IconButton>
+                  </div>
+                )
+              }
+              return <NovelCard key={e.id} n={e} style={style} rising={rising} detailed={covers.layout === 'detailed'} read={read} remove={remove} />
             })}
           </Shelf>
         )}
       </div>
       <ImportLinkDialog open={linkOpen} onClose={() => setLinkOpen(false)} />
+    </div>
+  )
+}
+
+function NovelCard({ n, style, rising, detailed, read, remove, label }: { n: Novel; style?: React.CSSProperties; rising?: boolean; detailed: boolean; read: (n: Novel) => void; remove: (items: Novel[], name: string) => Promise<void>; label?: string }) {
+  const info = (label ? label + ' · ' : '') + (n.lastReadAt ? `Chapter ${n.chapterIdx + 1} of ${n.chapterCount}` : count(n.chapterCount, 'chapter'))
+  return (
+    <div className={cx('book group', rising && 'vt-rise')} style={style} data-novel-card={n.id}>
+      <button onClick={() => read(n)} className="book-open" aria-label={`Read ${n.title}`} title={n.title}>
+        <BookFace book={{ ...n, cover: n.cover ? mediaUrl(n.cover) : null, progress: fraction(n), info }} />
+      </button>
+      {detailed && <ReadAction title={n.title} resume={!!n.lastReadAt} onClick={() => read(n)} />}
+      <IconButton label={`Remove ${n.title}`} className="book-remove" onClick={() => void remove([n], n.title)}>
+        <Trash2 size={13} />
+      </IconButton>
+    </div>
+  )
+}
+
+/** A novel series: its volumes in order, like a manga series page. */
+function NovelSeries({ name, vols, read, remove }: { name: string; vols: Novel[]; read: (n: Novel) => void; remove: (items: Novel[], name: string) => Promise<void> }) {
+  const covers = useStore((s) => s.settings.novelCovers)
+  const back = (): void => useStore.setState({ novelSeries: null })
+  const last = [...vols].sort((x, y) => (y.lastReadAt ?? 0) - (x.lastReadAt ?? 0))[0]
+  const rename = async (): Promise<void> => {
+    const to = prompt('Series name', name)?.trim()
+    if (!to || to === name) return
+    if (await attempt(() => api('novels.renameSeries', name, to))) {
+      useStore.setState({ novelSeries: to })
+      window.dispatchEvent(new Event('junko:novels-changed'))
+    }
+  }
+  useEffect(() => {
+    if (!vols.length) back() // every volume was removed
+  }, [vols.length])
+  return (
+    <div className="library-screen" data-library-section="novels" data-novel-series-page={name}>
+      <div className="shelf-head flex flex-wrap items-center gap-2" data-vt="head">
+        <IconButton label="Back to novels" onClick={back}>
+          <ArrowLeft size={16} />
+        </IconButton>
+        <div className="min-w-0">
+          <h1 className="jp page-title truncate">
+            <span data-vt="title">{name}</span>
+          </h1>
+          <div className="jp text-xs text-muted">{[vols[0]?.author, count(vols.length, 'volume')].filter(Boolean).join(' · ')}</div>
+        </div>
+        <div className="flex-1" />
+        <IconButton label="Rename series" onClick={() => void rename()}>
+          <Pencil size={14} />
+        </IconButton>
+        {last?.lastReadAt && (
+          <Button variant="primary" onClick={() => read(last)}>
+            <BookOpen size={14} /> Continue {last.volume != null ? `vol. ${last.volume}` : 'reading'}
+          </Button>
+        )}
+      </div>
+      <div className="shelf-body" data-library-scroll data-vt="body">
+        <Shelf covers={covers}>
+          {vols.map((n) => (
+            <NovelCard key={n.id} n={n} detailed={covers.layout === 'detailed'} read={read} remove={remove} label={n.volume != null ? `Vol. ${n.volume}` : undefined} />
+          ))}
+        </Shelf>
+      </div>
     </div>
   )
 }

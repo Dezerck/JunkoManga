@@ -29,3 +29,16 @@ describe('novel text', () => {
     expect(tokenAt('彼は言った', [{ surface: '彼' }, { surface: 'は' }, { surface: '言っ' }, { surface: 'た' }], 3)).toBe(2)
   })
 })
+
+describe('novel folders', () => {
+  it('names a series from its folder and numbers volumes from file names', async () => {
+    const { seriesName, volumeNumber } = await import('../src/renderer/src/novel/text')
+    expect(seriesName('Tawakoto shirizu v01-10 epub')).toBe('Tawakoto shirizu')
+    expect(seriesName('[作者] 戯言シリーズ 全10巻 (EPUB)')).toBe('戯言シリーズ')
+    expect(seriesName('epub')).toBe('epub')
+    expect(volumeNumber('D:\\x\\01 クビキリサイクル.epub')).toBe(1)
+    expect(volumeNumber('/x/Re Zero v12.epub')).toBe(12)
+    expect(volumeNumber('/x/第3巻.txt')).toBe(3)
+    expect(volumeNumber('/x/あとがき.txt')).toBe(null)
+  })
+})

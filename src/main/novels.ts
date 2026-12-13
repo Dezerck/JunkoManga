@@ -3,12 +3,12 @@
 // extracts EPUB images into media/, and stores what the renderer sends back.
 import AdmZip from 'adm-zip'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join, posix } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { db, mediaDir, now } from './db'
-import type { Novel, NovelChapterInfo, NovelFile } from '../shared/types'
+import type { Novel, NovelBookmark, NovelChapterInfo, NovelFile } from '../shared/types'
 
 const IMG = /\.(jpe?g|png|gif|webp|svg|bmp|avif)$/i
 const attr = (tag: string, name: string): string | null => tag.match(new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i'))?.slice(2).find((v) => v != null) ?? null
@@ -133,21 +133,23 @@ export interface NewNovel {
   location: string
   cover: string | null
   mediaDir: string | null
+  series?: string | null
+  volume?: number | null
   chapters: { title: string; part?: string; url?: string | null; html: string | null }[]
 }
 
 export function createNovel(n: NewNovel): number {
   if (!n.chapters.length) throw new Error('Nothing to import: no chapters were found.')
   return db.transaction(() => {
-    const id = Number(db.prepare('INSERT INTO novels(title, author, source, location, cover, media_dir, created_at) VALUES(?,?,?,?,?,?,?)').run(n.title.trim() || 'Untitled', n.author, n.source, n.location, n.cover, n.mediaDir, now()).lastInsertRowid)
+    const id = Number(db.prepare('INSERT INTO novels(title, author, source, location, cover, media_dir, series, volume, created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(n.title.trim() || 'Untitled', n.author, n.source, n.location, n.cover, n.mediaDir, n.series?.trim() || null, n.volume ?? null, now()).lastInsertRowid)
     const put = db.prepare('INSERT INTO novel_chapters(novel_id, idx, title, part, url, html) VALUES(?,?,?,?,?,?)')
     n.chapters.forEach((c, i) => put.run(id, i, c.title, c.part ?? '', c.url ?? null, c.html))
     return id
   })()
 }
 
-type NovelRow = { id: number; title: string; author: string | null; source: Novel['source']; location: string; cover: string | null; chapter_idx: number; position: number; last_read_at: number | null; n: number }
-const toNovel = (r: NovelRow): Novel => ({ id: r.id, title: r.title, author: r.author, source: r.source, location: r.location, cover: r.cover, chapterCount: r.n, chapterIdx: r.chapter_idx, position: r.position, lastReadAt: r.last_read_at })
+type NovelRow = { id: number; title: string; author: string | null; source: Novel['source']; location: string; cover: string | null; chapter_idx: number; position: number; last_read_at: number | null; series: string | null; volume: number | null; n: number }
+const toNovel = (r: NovelRow): Novel => ({ id: r.id, title: r.title, author: r.author, source: r.source, location: r.location, cover: r.cover, chapterCount: r.n, chapterIdx: r.chapter_idx, position: r.position, lastReadAt: r.last_read_at, series: r.series, volume: r.volume })
 
 export function listNovels(): Novel[] {
   return (db.prepare('SELECT n.*, (SELECT count(*) FROM novel_chapters c WHERE c.novel_id = n.id) AS n FROM novels n ORDER BY coalesce(n.last_read_at, n.created_at) DESC').all() as NovelRow[]).map(toNovel)
@@ -167,6 +169,43 @@ export function saveChapter(id: number, idx: number, html: string, title?: strin
 
 export function saveNovelProgress(id: number, chapterIdx: number, position: number): void {
   db.prepare('UPDATE novels SET chapter_idx = ?, position = ?, last_read_at = ? WHERE id = ?').run(chapterIdx, Math.min(1, Math.max(0, position)), now(), id)
+}
+
+/** Novel files in a folder and its subfolders (a few levels deep), in name order. */
+export function novelFilesIn(dir: string, depth = 3): string[] {
+  const out: string[] = []
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name)
+    if (e.isDirectory() && depth > 0) out.push(...novelFilesIn(p, depth - 1))
+    else if (e.isFile() && /\.(epub|pdf|txt)$/i.test(e.name)) out.push(p)
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'ja', { numeric: true }))
+}
+
+/** Put a novel into a series (null takes it out), optionally with its volume number. */
+export function setNovelSeries(id: number, series: string | null, volume?: number | null): void {
+  db.prepare('UPDATE novels SET series = ?, volume = coalesce(?, volume) WHERE id = ?').run(series?.trim() || null, volume ?? null, id)
+}
+
+export function renameNovelSeries(from: string, to: string): void {
+  if (!to.trim()) throw new Error('A series needs a name.')
+  db.prepare('UPDATE novels SET series = ? WHERE series = ?').run(to.trim(), from)
+}
+
+export function listNovelBookmarks(): NovelBookmark[] {
+  const rows = db.prepare(
+    `SELECT b.*, n.title, n.series, n.cover, c.title AS ctitle FROM novel_bookmarks b JOIN novels n ON n.id = b.novel_id
+     LEFT JOIN novel_chapters c ON c.novel_id = b.novel_id AND c.idx = b.chapter_idx ORDER BY b.created_at DESC`
+  ).all() as { id: number; novel_id: number; chapter_idx: number; position: number; snippet: string; created_at: number; title: string; series: string | null; cover: string | null; ctitle: string | null }[]
+  return rows.map((r) => ({ id: r.id, novelId: r.novel_id, novelTitle: r.title, series: r.series, cover: r.cover, chapterIdx: r.chapter_idx, chapterTitle: r.ctitle ?? '', position: r.position, snippet: r.snippet, createdAt: r.created_at }))
+}
+
+export function addNovelBookmark(id: number, chapterIdx: number, position: number, snippet: string): number {
+  return Number(db.prepare('INSERT INTO novel_bookmarks(novel_id, chapter_idx, position, snippet, created_at) VALUES(?,?,?,?,?)').run(id, chapterIdx, Math.min(1, Math.max(0, position)), snippet.slice(0, 200), now()).lastInsertRowid)
+}
+
+export function removeNovelBookmark(id: number): void {
+  db.prepare('DELETE FROM novel_bookmarks WHERE id = ?').run(id)
 }
 
 export function deleteNovel(id: number): void {

@@ -1,9 +1,9 @@
 // Reading a novel: one chapter at a time as clean text. Clicking a word looks it up and selects its sentence, which the
 // right panel then treats like a speech bubble (breakdown, AI explain, save sentence, Anki).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, Minus, Plus } from 'lucide-react'
+import { ArrowLeft, Bookmark, ChevronLeft, ChevronRight, Loader2, Minus, Plus } from 'lucide-react'
 import { api } from '../api'
-import { onAction, useStore } from '../store'
+import { attempt, onAction, useStore } from '../store'
 import { Button, IconButton, Select } from '../ui'
 import { webChapter } from '../novel/html'
 import { sentenceAround, tokenAt } from '../novel/text'
@@ -115,19 +115,58 @@ export function NovelReader() {
     setIdx(i)
   }
 
+  // One screen forward or back; past the end or start of a chapter, into the next or previous one (at its end).
+  const page = (dir: 1 | -1): void => {
+    const el = scroller.current
+    if (!el || idx === null || html === null) return
+    if (dir > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 4) return go(idx + 1)
+    if (dir < 0 && el.scrollTop <= 2) {
+      if (idx > 0) (restore.current = 1), setIdx(idx - 1)
+      return
+    }
+    const smooth = useStore.getState().settings.motion !== 'instant' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    el.scrollBy({ top: dir * el.clientHeight * 0.85, behavior: smooth ? 'smooth' : 'auto' })
+  }
+
+  const bookmark = async (): Promise<void> => {
+    const el = scroller.current
+    if (!el || idx === null || html === null) return
+    // The first line still on screen, without its furigana, so the bookmark says where it is.
+    const top = el.getBoundingClientRect().top + 8
+    const block = [...(body.current?.querySelectorAll('p, h1, h2, h3, h4, h5, h6, blockquote') ?? [])].find((b) => b.getBoundingClientRect().bottom > top && b.textContent?.trim())
+    const copy = block?.cloneNode(true) as HTMLElement | undefined
+    copy?.querySelectorAll('rt, rp').forEach((r) => r.remove())
+    const snippet = copy?.textContent?.trim().slice(0, 120) ?? ''
+    const position = el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)
+    if (await attempt(() => api('novels.addBookmark', id, idx, position, snippet))) useStore.getState().toast('ok', 'Bookmarked')
+  }
+
   useEffect(
     () =>
       onAction((a) => {
-        const el = scroller.current
-        if (!el || idx === null) return
-        if (a === 'advance') {
-          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4) go(idx + 1)
-          else el.scrollBy({ top: el.clientHeight * 0.85, behavior: 'smooth' })
-        }
+        if (a === 'advance' || a === 'nextPage') page(1)
+        if (a === 'prevPage') page(-1)
+        if (a === 'bookmark') void bookmark()
         if (a === 'dismiss') CSS.highlights?.delete('novel-sentence'), useStore.getState().selectRegion(null)
       }),
-    [idx, chapters.length]
+    [idx, chapters.length, html]
   )
+
+  // A and D (and Page Up / Page Down) turn pages here, ahead of their app-wide shortcuts.
+  const pageRef = useRef(page)
+  pageRef.current = page
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || (e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      const dir = e.code === 'KeyD' || e.code === 'PageDown' ? 1 : e.code === 'KeyA' || e.code === 'PageUp' ? -1 : 0
+      if (!dir) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      pageRef.current(dir)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
 
   // Click a word: select its sentence (highlighted without touching the text) and look the word up.
   const onClick = async (e: React.MouseEvent): Promise<void> => {
@@ -176,7 +215,14 @@ export function NovelReader() {
   return (
     <div className="flex h-full flex-col" data-novel-reader={id}>
       <div className="flex items-center gap-2 border-b border-line bg-surface px-3 py-2">
-        <IconButton label="Back to novels" onClick={() => useStore.getState().go('library')}>
+        <IconButton
+          label="Back to novels"
+          onClick={() => {
+            const st = useStore.getState()
+            if (st.settings.librarySection !== 'novels') void st.updateSettings({ librarySection: 'novels' })
+            st.go('library')
+          }}
+        >
           <ArrowLeft size={16} />
         </IconButton>
         <div className="jp min-w-0 truncate text-sm font-semibold">{novel?.title}</div>
@@ -204,6 +250,9 @@ export function NovelReader() {
           <ChevronRight size={16} />
         </IconButton>
         <div className="mx-1 h-5 w-px bg-line" />
+        <IconButton label="Bookmark this place (B)" onClick={() => void bookmark()}>
+          <Bookmark size={15} />
+        </IconButton>
         <IconButton label="Smaller text" onClick={() => setFont(-1)}>
           <Minus size={14} />
         </IconButton>
