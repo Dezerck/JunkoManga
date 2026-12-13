@@ -1,7 +1,7 @@
 {
   "name": "junkomanga",
   "productName": "JunkoManga",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Japanese immersion manga reader with OCR, dictionary, sentence mining and Anki export",
   "main": "./out/main/index.js",
   "author": "JunkoManga",
