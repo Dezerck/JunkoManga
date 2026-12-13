@@ -38,6 +38,10 @@ The setup window offers two optional downloads (both can be done later in **Sett
 4. **Anki Export**: test the AnkiConnect connection, choose a deck, send new items — or save an `.apkg`.
 5. Saved items link back to their page: *Open source page* jumps there and highlights the bubble.
 
+### Novels
+
+Open **Library › Novels** (the arrow next to Library) and import an **EPUB**, a **PDF with a text layer**, or a **TXT** file. Shift-JIS text and Aozora Bunko ruby (`｜漢字《かんじ》`) are handled. You can also drag a file onto the window. **Import from link** takes a Syosetu novel (the whole contents list; each episode downloads the first time you open it and then stays offline) or any other page, which is read with a best guess and may come out oddly formatted. Click a word to look it up; its sentence is selected for the breakdown, AI explanation, saving and Anki, just like a speech bubble. Scanned PDFs have no text to read; import their pages as manga to use OCR.
+
 ### Double-page spreads
 
 Some releases split one wide drawing into two page files. JunkoManga checks each pair of neighbouring pages in the background (it compares the artwork along the shared edge; page numbers being odd or even plays no part) and caches the result:

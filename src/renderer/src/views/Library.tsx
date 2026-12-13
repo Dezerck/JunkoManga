@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowLeft, BookOpen, FolderInput, FolderSearch, ImagePlus, Pencil, ScanText, Search, Star, Trash2, FileArchive } from 'lucide-react'
+import { ArrowLeft, BookOpen, BookText, FileText, Globe, Loader2, FolderInput, FolderSearch, ImagePlus, Pencil, ScanText, Search, Star, Trash2, FileArchive } from 'lucide-react'
 import { api, mediaUrl, thumbUrl } from '../api'
 import { attempt, onAction, useStore } from '../store'
 import { Badge, Button, cx, Dialog, Empty, Field, IconButton, Input, Progress, Select } from '../ui'
-import type { Series, Volume } from '../../../shared/types'
+import type { Novel, Series, Volume } from '../../../shared/types'
+import { importNovelFile, importNovelUrl, NOVEL_FILTERS } from '../novel/import'
 
 function useLibrary(): { series: Series[]; reload: () => void } {
   const [series, setSeries] = useState<Series[]>([])
@@ -140,25 +141,146 @@ export function closeSeries(): void {
 
 function NovelsView() {
   const scroller = useRef<HTMLDivElement>(null)
+  const [novels, setNovels] = useState<Novel[] | null>(null)
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+  const importFolder = useStore((s) => s.settings.importFolder)
+  const load = useCallback(() => void api('novels.list').then(setNovels), [])
+  useEffect(() => {
+    load()
+    window.addEventListener('junko:novels-changed', load)
+    return () => window.removeEventListener('junko:novels-changed', load)
+  }, [load])
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = sectionScroll.novels
-  }, [])
+  }, [novels !== null])
   const rising = sectionRising()
+  const pickFile = async (): Promise<void> => {
+    const p = await api('dialog.openFile', NOVEL_FILTERS, importFolder)
+    if (!p) return
+    setBusy('Importing…')
+    await attempt(() => importNovelFile(p))
+    setBusy(null)
+  }
   return (
     <div className="flex h-full flex-col" data-library-section="novels">
       <div className="flex items-center gap-2 border-b border-line bg-surface px-5 py-3" data-vt="head">
         <h1 className="text-base font-semibold">
           <span data-vt="title">Novels</span>
         </h1>
+        <div className="flex-1" />
+        {busy && (
+          <span className="flex items-center gap-1.5 text-xs text-muted" role="status">
+            <Loader2 size={13} className="animate-spin" /> {busy}
+          </span>
+        )}
+        <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setLinkOpen(true)}>
+          <Globe size={14} /> Import from link
+        </Button>
+        <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void pickFile()}>
+          <FileText size={14} /> Import EPUB / PDF / TXT
+        </Button>
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-5" data-library-scroll data-vt="body">
-        <div className={cx(rising && 'vt-rise')}>
-          <Empty icon={<BookOpen size={36} />} title="Novels are coming">
-            Light novels and web novels (EPUB and text files) will live here, with the same dictionary, sentence saving and Anki export as manga.
-          </Empty>
-        </div>
+        {novels && !novels.length ? (
+          <div className={cx(rising && 'vt-rise')}>
+            <Empty icon={<BookText size={36} />} title="No novels yet">
+              Import an EPUB, a PDF with text, or a TXT file (Aozora Bunko ruby like <span className="jp">｜漢字《かんじ》</span> becomes furigana), or paste a link to a web novel such as Syosetu. You can also drag a file onto this window.
+            </Empty>
+          </div>
+        ) : (
+          <div className="grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
+            {novels?.map((n, i) => (
+              <div key={n.id} className={cx('group relative', rising && 'vt-rise')} style={rising ? ({ '--i': i } as React.CSSProperties) : undefined} data-novel-card={n.id}>
+                <button onClick={() => useStore.setState({ view: 'novel', novelId: n.id, focusMode: false })} className="block w-full text-left" aria-label={`Read ${n.title}`}>
+                  <div className="relative aspect-[7/10] overflow-hidden rounded-lg border border-line bg-sunken shadow-sm transition-transform group-hover:-translate-y-0.5">
+                    {n.cover ? (
+                      <img src={mediaUrl(n.cover)} loading="lazy" alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      <div className="jp flex h-full flex-col justify-between p-3">
+                        <div className="line-clamp-5 text-sm font-semibold leading-snug">{n.title}</div>
+                        <div className="text-[11px] text-muted">{n.author}</div>
+                      </div>
+                    )}
+                    <span className="absolute left-2 top-2 uppercase">
+                      <Badge>{n.source}</Badge>
+                    </span>
+                  </div>
+                  <div className="jp mt-2 truncate text-[13px] font-medium">{n.title}</div>
+                  <div className="text-[11px] text-muted">
+                    {n.lastReadAt ? `Chapter ${n.chapterIdx + 1} of ${n.chapterCount}` : `${n.chapterCount} chapter${n.chapterCount === 1 ? '' : 's'}`}
+                  </div>
+                </button>
+                <IconButton
+                  label={`Remove ${n.title}`}
+                  className="absolute right-1.5 top-1.5 h-7 w-7 bg-surface/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                  onClick={async () => {
+                    if (!confirm(`Remove "${n.title}" from the library? The file on disk is not touched; saved words and sentences are kept.`)) return
+                    await attempt(() => api('novels.delete', n.id))
+                    load()
+                  }}
+                >
+                  <Trash2 size={13} />
+                </IconButton>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
+      <ImportLinkDialog open={linkOpen} onClose={() => setLinkOpen(false)} />
     </div>
+  )
+}
+
+function ImportLinkDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [url, setUrl] = useState('')
+  const [status, setStatus] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const go = async (): Promise<void> => {
+    setErr(null)
+    setStatus('Connecting…')
+    try {
+      await importNovelUrl(url.trim(), setStatus)
+      setUrl('')
+      onClose()
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setStatus(null)
+    }
+  }
+  const valid = /^https?:\/\/\S+$/.test(url.trim())
+  return (
+    <Dialog
+      open={open}
+      onClose={() => !status && onClose()}
+      title="Import a web novel"
+      footer={
+        <>
+          <Button variant="ghost" disabled={!!status} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={!valid || !!status} onClick={() => void go()}>
+            {status ? <Loader2 size={14} className="animate-spin" /> : <Globe size={14} />} Import
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label="Link to the novel" hint="A Syosetu contents page or episode, or any page with a story on it.">
+          <Input autoFocus placeholder="https://ncode.syosetu.com/n2267be/" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && valid && !status && void go()} />
+        </Field>
+        <p className="text-xs leading-relaxed text-muted">
+          Syosetu novels import their full contents list; each episode downloads the first time you open it, then stays offline. Other sites are read with a best guess at where the story is, so the text may come out oddly formatted or include extra bits of the page.
+        </p>
+        {status && (
+          <div className="flex items-center gap-2 text-xs" role="status">
+            <Loader2 size={13} className="animate-spin" /> {status}
+          </div>
+        )}
+        {err && <div className="text-xs text-danger">{err}</div>}
+      </div>
+    </Dialog>
   )
 }
 

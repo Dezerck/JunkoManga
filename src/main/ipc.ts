@@ -20,6 +20,7 @@ import * as spreads from './spreads'
 import type { SpreadAction, SpreadSource } from '../shared/spread'
 import { dataDir, thumbDir, tmpDir } from './db'
 import { learnReadings } from './readings'
+import * as novels from './novels'
 import { modelFields, ensureModel } from './anki'
 import { defaultTemplates } from './anki/notes'
 import type { Rect, SetupStatus } from '../shared/types'
@@ -120,6 +121,15 @@ export const handlers = {
   'library.scan': (path: string) => lib.scan(path),
   'library.commit': (choices: lib.ImportChoice[]) => lib.commitImport(choices),
   'library.series': () => lib.listSeries(),
+  'novels.read': (file: string) => novels.readNovelFile(file),
+  'novels.fetch': (url: string) => novels.fetchPage(url),
+  'novels.create': (n: novels.NewNovel) => novels.createNovel(n),
+  'novels.list': () => novels.listNovels(),
+  'novels.chapters': (id: number) => novels.novelChapters(id),
+  'novels.chapter': (id: number, idx: number) => novels.chapterHtml(id, idx),
+  'novels.saveChapter': (id: number, idx: number, html: string, title?: string) => novels.saveChapter(id, idx, html, title),
+  'novels.progress': (id: number, chapterIdx: number, position: number) => novels.saveNovelProgress(id, chapterIdx, position),
+  'novels.delete': (id: number) => novels.deleteNovel(id),
   'library.volumes': (seriesId: number) => lib.listVolumes(Number(seriesId)),
   'library.volume': (id: number) => lib.getVolume(Number(id)),
   'library.pages': (volumeId: number) => lib.listPages(Number(volumeId)),

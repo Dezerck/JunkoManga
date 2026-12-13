@@ -69,7 +69,15 @@ const MIGRATIONS: string[] = [
   CREATE INDEX ix_spreads_volume ON page_spreads(volume_id);
   `,
   // Readings the user corrected (character names and the like), applied wherever text is tokenized.
-  `CREATE TABLE custom_readings(surface TEXT PRIMARY KEY, reading TEXT NOT NULL);`
+  `CREATE TABLE custom_readings(surface TEXT PRIMARY KEY, reading TEXT NOT NULL);`,
+  // Novels: text books (EPUB, TXT, PDF text, web). A web chapter's html stays NULL until it is first opened.
+  `
+  CREATE TABLE novels(id INTEGER PRIMARY KEY, title TEXT NOT NULL, author TEXT, source TEXT NOT NULL, location TEXT NOT NULL,
+    cover TEXT, media_dir TEXT, chapter_idx INTEGER NOT NULL DEFAULT 0, position REAL NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL, last_read_at INTEGER);
+  CREATE TABLE novel_chapters(novel_id INTEGER NOT NULL REFERENCES novels(id) ON DELETE CASCADE, idx INTEGER NOT NULL,
+    title TEXT NOT NULL DEFAULT '', part TEXT NOT NULL DEFAULT '', url TEXT, html TEXT, PRIMARY KEY(novel_id, idx));
+  `
 ]
 
 function open(file: string): Database.Database {

@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, type Settings, type ShortcutAction } from '../../shar
 import type { OcrQueueState, OcrRegion, Page, Volume } from '../../shared/types'
 import type { SpreadSource } from '../../shared/spread'
 
-export type View = 'library' | 'continue' | 'reader' | 'vocab' | 'sentences' | 'bookmarks' | 'anki' | 'stats' | 'settings'
+export type View = 'library' | 'continue' | 'reader' | 'novel' | 'vocab' | 'sentences' | 'bookmarks' | 'anki' | 'stats' | 'settings'
 export type RightTab = 'dict' | 'analysis' | 'vocab' | 'sentences'
 
 export interface ReaderContext {
@@ -26,6 +26,8 @@ interface State {
   view: View
   seriesId: number | null
   reader: { volumeId: number; pageIdx: number | null; highlightRegionId?: number } | null
+  novelId: number | null
+  bookTitle: string | null // the open novel's title, used where a manga passes its series title
   ctx: ReaderContext | null
   region: OcrRegion | null // selected speech bubble
   lookup: { text: string; base: string | null; nonce: number } | null
@@ -55,6 +57,8 @@ export const useStore = create<State>((set, get) => ({
   view: 'library',
   seriesId: null,
   reader: null,
+  novelId: null,
+  bookTitle: null,
   ctx: null,
   region: null,
   lookup: null,

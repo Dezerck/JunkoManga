@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BarChart3, Bookmark, BookOpen, BookText, ChevronRight, Clock, Layers, Library as LibraryIcon, MessageSquareQuote, PanelLeft, PanelRight, Settings as SettingsIcon, Send } from 'lucide-react'
 import { api, on, thumbUrl } from './api'
-import { emitAction, keyCombo, useStore } from './store'
+import { attempt, emitAction, keyCombo, useStore } from './store'
 import { cx, IconButton, Progress } from './ui'
 import { DEFAULT_SHORTCUTS, type ShortcutAction } from '../../shared/settings'
 import type { OcrQueueState } from '../../shared/types'
 import { Library, closeSeries, switchSection } from './views/Library'
 import { ContinueReading } from './views/ContinueReading'
 import { Reader } from './views/Reader'
+import { NovelReader } from './views/NovelReader'
+import { importNovelFile, isNovelFile } from './novel/import'
 import { VocabView } from './views/Vocab'
 import { SentencesView } from './views/Sentences'
 import { BookmarksView } from './views/Bookmarks'
@@ -35,14 +37,14 @@ function LibraryNav() {
   const view = useStore((s) => s.view)
   const section = useStore((s) => s.settings.librarySection)
   const [open, setOpen] = useState(false)
-  const here = view === 'library'
+  const here = view === 'library' || view === 'novel'
   const item = 'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors'
   const idle = 'text-muted hover:bg-hover/60 hover:text-fg'
   return (
     <div>
       <div className={cx('mx-2 flex items-center rounded-md', here && !open ? 'bg-hover text-fg' : here ? 'text-fg' : '')}>
         <button
-          onClick={() => (here && section === 'manga' ? closeSeries() : here ? undefined : useStore.getState().go('library'))}
+          onClick={() => (view === 'library' && section === 'manga' ? closeSeries() : view === 'library' ? undefined : useStore.getState().go('library'))}
           aria-current={here && !open}
           className={cx('min-w-0 flex-1', item, here ? 'text-fg' : idle)}
         >
@@ -237,6 +239,9 @@ export function App() {
     case 'reader':
       main = st.reader ? <Reader key={st.reader.volumeId} /> : <Library />
       break
+    case 'novel':
+      main = st.novelId ? <NovelReader key={st.novelId} /> : <Library />
+      break
     case 'continue':
       main = <ContinueReading />
       break
@@ -278,7 +283,9 @@ export function App() {
         clearTimeout(dragTimer.current)
         setDragging(false)
         const f = e.dataTransfer.files[0]
-        if (f) (setImportSeries(null), setImportPath(window.junko.pathForFile(f)))
+        const p = f && window.junko.pathForFile(f)
+        if (p && isNovelFile(p)) void attempt(() => importNovelFile(p)).then((id) => id && useStore.setState({ view: 'library', novelId: null, settings: { ...useStore.getState().settings, librarySection: 'novels' } }))
+        else if (p) (setImportSeries(null), setImportPath(p))
       }}
     >
       {!focusMode && (

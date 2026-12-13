@@ -85,6 +85,7 @@ export const DEFAULT_SETTINGS = {
   shortcuts: DEFAULT_SHORTCUTS,
   sidebarLeftWidth: 232,
   librarySection: 'manga' as 'manga' | 'novels', // last-used Library section
+  novelFontSize: 18,
   sidebarRightWidth: 380,
   sidebarLeftOpen: true,
   sidebarRightOpen: true,

@@ -1,0 +1,87 @@
+// Plain-text side of novels (no DOM, unit-tested): TXT/PDF chapters, Aozora ruby, and sentence/word positions.
+
+export interface Chapter {
+  title: string
+  part?: string
+  url?: string | null
+  html: string | null // null: a web chapter not downloaded yet
+}
+
+export const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** One line of Aozora Bunko / Syosetu text to HTML: ｜漢字《かんじ》, 漢字《かんじ》 and |漢字(かんじ) become ruby; ［＃…］ notes go. */
+export function aozora(line: string): string {
+  return esc(line.replace(/［＃[^］]*］/g, ''))
+    .replace(/[｜|]([^｜|《(（\s]+)[《(（]([^》)）]+)[》)）]/g, '<ruby>$1<rt>$2</rt></ruby>')
+    .replace(/([々〆ヵヶ\p{Script=Han}]+)《([^》]+)》/gu, '<ruby>$1<rt>$2</rt></ruby>')
+}
+
+const HEADING = /^(第[0-9０-９〇一二三四五六七八九十百千]+[章話部幕節回巻]|プロローグ|エピローグ|序章|終章|間章|幕間|あとがき)/
+const PER_CHAPTER = 400 // lines; long stretches without headings are split so a chapter opens quickly
+
+/** Splits a novel's text into chapters at heading lines (第一章, プロローグ, …), one paragraph per line. */
+export function textChapters(text: string): Chapter[] {
+  // Aozora files explain their notation between two dashed lines near the top; that is not part of the story.
+  const lines = text.replace(/\r\n?/g, '\n').replace(/^-{10,}\n[\s\S]*?\n-{10,}\n/m, '').split('\n')
+  const groups: { title: string; lines: string[] }[] = [{ title: '', lines: [] }]
+  for (const line of lines) {
+    const plain = line.replace(/［＃[^］]*］/g, '').replace(/《[^》]*》|[｜|]/g, '').trim()
+    if (plain.length <= 40 && HEADING.test(plain)) groups.push({ title: plain, lines: [] })
+    groups[groups.length - 1].lines.push(line)
+  }
+  const out: Chapter[] = []
+  for (const g of groups) {
+    if (!g.lines.some((l) => l.trim())) continue
+    for (let i = 0; i < g.lines.length; i += PER_CHAPTER) {
+      const chunk = g.lines.slice(i, i + PER_CHAPTER)
+      const n = Math.floor(i / PER_CHAPTER)
+      const html = chunk.map((l, j) => (g.title && i === 0 && j === 0 ? `<h2>${aozora(l.trim())}</h2>` : l.trim() ? `<p>${aozora(l)}</p>` : '<p><br></p>')).join('')
+      out.push({ title: (g.title || `Part ${out.length + 1}`) + (n > 0 ? ` (${n + 1})` : ''), html })
+    }
+  }
+  return out
+}
+
+// PDF fonts often map kanji to look-alike radical code points (⻑ for 長, ⼈ for 人), which no dictionary knows.
+// Kangxi radicals (U+2F00–2FDF) normalize; the supplement block (U+2E80–2EFF) needs a table.
+const RADICALS: Record<string, string> = { '⺟': '母', '⺠': '民', '⻄': '西', '⻆': '角', '⻑': '長', '⻘': '青', '⻝': '食', '⻣': '骨', '⻤': '鬼', '⻩': '黄', '⻫': '斉', '⻭': '歯', '⻯': '竜', '⻲': '亀', '⻨': '麦', '⻁': '虎', '⻃': '巳', '⻊': '足', '⻍': '辶', '⻌': '辶', '⻏': '阝', '⻖': '阝' }
+export const fixRadicals = (s: string): string => s.replace(/[\u2E80-\u2EFF\u2F00-\u2FDF]/g, (c) => RADICALS[c] ?? c.normalize('NFKC'))
+
+/** PDF text comes as visual lines; rejoin lines that break mid-sentence. A line ending a sentence, or one starting with an indent or quote, starts a new paragraph. */
+export function pdfText(pages: string[]): string {
+  return pages
+    .map((p) =>
+      fixRadicals(p).split('\n').reduce((acc, line) => {
+        line = line.trimEnd()
+        if (!acc) return line
+        return !line || /[。」』！？!?…）)]$/.test(acc) || /^[「『（(　]/.test(line) ? `${acc}\n${line}` : acc + line
+      }, '')
+    )
+    .join('\n')
+}
+
+const END = /[。！？!?]/
+const CLOSE = /[」』）)】〉》！？!?…]/
+
+/** The sentence around character `at`: from after the previous 。！？ (and the quotes closing it) to the next one. */
+export function sentenceAround(text: string, at: number): [number, number] {
+  let s = at
+  while (s > 0 && !END.test(text[s - 1])) s--
+  while (s < at && (CLOSE.test(text[s]) || /\s|　/.test(text[s]))) s++
+  let e = at
+  while (e < text.length && !END.test(text[e])) e++
+  while (e < text.length && (END.test(text[e]) || CLOSE.test(text[e]))) e++
+  return [s, e]
+}
+
+/** Index of the token covering character `at` of the text the tokens were cut from, or -1. */
+export function tokenAt(text: string, tokens: { surface: string }[], at: number): number {
+  let pos = 0
+  for (let i = 0; i < tokens.length; i++) {
+    const start = text.indexOf(tokens[i].surface, pos)
+    if (start < 0) continue
+    pos = start + tokens[i].surface.length
+    if (at >= start && at < pos) return i
+  }
+  return -1
+}

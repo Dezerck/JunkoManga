@@ -160,9 +160,9 @@ function SaveWordDialog({ data, onClose }: { data?: { entry?: DictEntry; query?:
         pos: f.pos.trim(),
         notes: f.notes.trim(),
         context: region ? regionText(region) : '',
-        pageId: region?.pageId ?? ctx?.page.id ?? null,
-        regionId: region?.id ?? null,
-        seriesTitle: ctx?.seriesTitle ?? '',
+        pageId: region?.pageId || ctx?.page.id || null,
+        regionId: region?.id || null,
+        seriesTitle: ctx?.seriesTitle ?? useStore.getState().bookTitle ?? '',
         volumeNumber: ctx?.volume.number ?? null,
         pageNumber: ctx ? ctx.page.idx + 1 : null,
         image,
@@ -240,7 +240,7 @@ function SaveWordDialog({ data, onClose }: { data?: { entry?: DictEntry; query?:
             <div className="mb-1 text-xs font-medium text-muted">Vocabulary books</div>
             <BookPicker value={books} onChange={setBooks} />
           </div>
-          {region && (
+          {region && ctx && (
             <label className="flex items-center gap-2 text-xs">
               <input type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} /> Attach the speech bubble as a context image
             </label>
@@ -408,8 +408,8 @@ function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean };
         grammarNotes: f.grammarNotes.trim(),
         notes: f.notes.trim(),
         pageId: page?.id ?? null,
-        regionId: region?.id ?? null,
-        seriesTitle: ctx?.seriesTitle ?? '',
+        regionId: region?.id || null,
+        seriesTitle: ctx?.seriesTitle ?? useStore.getState().bookTitle ?? '',
         volumeNumber: ctx?.volume.number ?? null,
         pageNumber: page ? page.idx + 1 : null,
         crop: preset !== 'none' && page ? { ...rect, ...(spread ? { spread } : {}) } : null,
@@ -432,7 +432,7 @@ function SaveSentenceDialog({ data, onClose }: { data?: { cropFirst?: boolean };
   const explain = async (): Promise<void> => {
     setBusy('ai')
     try {
-      const r = await api('ai.explain', text, [], ctx?.seriesTitle ?? '')
+      const r = await api('ai.explain', text, [], ctx?.seriesTitle ?? useStore.getState().bookTitle ?? '')
       setF((p) => ({ ...p, translation: r.natural, grammarNotes: r.grammar }))
       setAiFilled(true)
     } catch (e) {

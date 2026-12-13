@@ -25,6 +25,7 @@
     "better-sqlite3": "^13.2.0",
     "image-size": "^2.3.0",
     "kuromoji": "^0.1.2",
+    "pdfjs-dist": "^4.10.38",
     "wanakana": "^5.3.1"
   },
   "devDependencies": {

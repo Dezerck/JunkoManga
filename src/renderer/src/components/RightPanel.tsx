@@ -214,7 +214,7 @@ function AnalysisTab() {
   const [aiBusy, setAiBusy] = useState(false)
   useEffect(() => (setAi(null), setAiErr(null)), [text])
 
-  if (!region || !text) return <div className="p-4 text-xs leading-relaxed text-muted">Select a speech bubble in the reader to see its sentence breakdown.</div>
+  if (!region || !text) return <div className="p-4 text-xs leading-relaxed text-muted">Select a speech bubble (or click a sentence in a novel) to see its sentence breakdown.</div>
   const reading = tokens?.map((t) => (t.isWord ? t.reading : t.surface)).join('') ?? ''
   const words = tokens?.filter((t) => t.isWord) ?? []
 
@@ -302,7 +302,7 @@ function AnalysisTab() {
                 setAiBusy(true)
                 setAiErr(null)
                 try {
-                  setAi(await api('ai.explain', text, [], useStore.getState().ctx?.seriesTitle ?? ''))
+                  setAi(await api('ai.explain', text, [], useStore.getState().ctx?.seriesTitle ?? useStore.getState().bookTitle ?? ''))
                 } catch (e) {
                   setAiErr((e as Error).message)
                 } finally {

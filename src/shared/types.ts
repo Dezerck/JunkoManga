@@ -15,6 +15,33 @@ export interface Series {
   lastVolumeId: number | null
 }
 
+export interface Novel {
+  id: number
+  title: string
+  author: string | null
+  source: 'epub' | 'txt' | 'pdf' | 'web'
+  location: string // file path or URL
+  cover: string | null // media-relative path
+  chapterCount: number
+  chapterIdx: number
+  position: number // 0..1 through the chapter
+  lastReadAt: number | null
+}
+
+export interface NovelChapterInfo {
+  idx: number
+  title: string
+  part: string // arc / volume heading the chapter sits under
+  url: string | null
+  downloaded: boolean
+}
+
+/** What a file importer hands the renderer, which parses and cleans it into chapters. */
+export type NovelFile =
+  | { kind: 'epub'; title: string; author: string | null; cover: string | null; mediaDir: string; chapters: { title: string; html: string }[] }
+  | { kind: 'txt'; title: string; text: string }
+  | { kind: 'pdf'; title: string; author: string | null; pages: string[] }
+
 export interface Volume {
   id: number
   seriesId: number

@@ -30,7 +30,7 @@ function zipFor(path: string): AdmZip {
   return z
 }
 
-const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.bmp': 'image/bmp', '.gif': 'image/gif', '.avif': 'image/avif' }
+const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.bmp': 'image/bmp', '.gif': 'image/gif', '.avif': 'image/avif', '.svg': 'image/svg+xml' }
 
 // Page ids are reused after a volume is removed, so cached copies are named after the page's actual file, too.
 function cacheKey(pageId: number): string {
