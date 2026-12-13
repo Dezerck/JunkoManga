@@ -33,9 +33,9 @@ export const THEMES = {
 export type Theme = keyof typeof THEMES
 
 /** A library background. An empty file means none (for Manga / Novels: use the Library one). */
-export const BG_DEFAULT = { file: '', dim: 35, blur: 0, fit: 'fill' as 'fill' | 'fit' | 'tile' }
+export const BG_DEFAULT = { file: '', dim: 72, blur: 0, fit: 'fill' as 'fill' | 'fit' | 'tile' }
 export type Background = typeof BG_DEFAULT
-export const COVERS_DEFAULT = { size: 150, gap: 20, layout: 'detailed' as 'detailed' | 'wall' }
+export const COVERS_DEFAULT = { size: 150, gap: 20, layout: 'grid' as 'grid' | 'detailed' | 'wall' }
 export type CoverStyle = typeof COVERS_DEFAULT
 
 export const DEFAULT_SETTINGS = {
@@ -100,23 +100,35 @@ export const DEFAULT_SETTINGS = {
   shortcuts: DEFAULT_SHORTCUTS,
   sidebarLeftWidth: 232,
   librarySection: 'manga' as 'manga' | 'novels', // last-used Library section
+  panelOpacity: 94,
+  readerCanvas: '',
+  pageGap: 8,
+  ocrHighlight: '',
+  ocrOpacity: 18,
+  novelFont: 'default' as 'default' | 'serif' | 'sans',
+  novelLineHeight: 195,
+  novelMargin: 32,
+  novelRuby: 50,
   novelFontSize: 18,
   mangaCovers: COVERS_DEFAULT,
   novelCovers: COVERS_DEFAULT,
   sidebarMode: 'full' as 'full' | 'compact' | 'icons',
-  libraryExpanded: false, // Library › Manga / Novels submenu open
+  libraryExpanded: true, // Library › Manga / Novels submenu open
   backgrounds: { library: BG_DEFAULT, manga: BG_DEFAULT, novels: BG_DEFAULT },
   motion: 'animated' as 'instant' | 'subtle' | 'animated',
   sidebarRightWidth: 380,
   sidebarLeftOpen: true,
   sidebarRightOpen: true,
+  libraryPanelOpen: false,
+  settingsPanelOpen: false,
   setupDismissed: false
 }
 
 export type Settings = typeof DEFAULT_SETTINGS
 
 /** What Settings › Appearance › Reset restores. */
-export const APPEARANCE_KEYS = ['theme', 'accent', 'japaneseFont', 'uiFontSize', 'mangaCovers', 'novelCovers', 'sidebarMode', 'libraryExpanded', 'backgrounds', 'motion'] as const
+export const APPEARANCE_KEYS = ['theme', 'accent', 'japaneseFont', 'uiFontSize', 'mangaCovers', 'novelCovers', 'sidebarMode', 'libraryExpanded', 'backgrounds', 'panelOpacity', 'motion',
+  'readerCanvas', 'pageGap', 'ocrHighlight', 'ocrOpacity', 'novelFont', 'novelFontSize', 'novelLineHeight', 'novelMargin', 'novelRuby'] as const
 
 export const NOTE_FIELDS = [
   'Expression',

@@ -29,8 +29,7 @@ const NAV = [
   { id: 'sentences', label: 'Saved Sentences', icon: MessageSquareQuote },
   { id: 'bookmarks', label: 'Bookmarks', icon: Bookmark },
   { id: 'anki', label: 'Anki Export', icon: Send },
-  { id: 'stats', label: 'Statistics', icon: BarChart3 },
-  { id: 'settings', label: 'Settings', icon: SettingsIcon }
+  { id: 'stats', label: 'Statistics', icon: BarChart3 }
 ] as const
 
 /** A sidebar entry in the current sidebar mode. In Icons only, the label becomes its accessible name and tooltip. */
@@ -62,7 +61,7 @@ function LibraryNav() {
   const section = useStore((s) => s.settings.librarySection)
   const open = useStore((s) => s.settings.libraryExpanded)
   const icons = useStore((s) => s.settings.sidebarMode === 'icons')
-  const here = view === 'library' || view === 'novel'
+  const here = view === 'library' || view === 'novel' || view === 'reader'
   const openLibrary = (): void => (view === 'library' && section === 'manga' ? closeSeries() : view === 'library' ? undefined : useStore.getState().go('library'))
   const chevron = (
     <IconButton
@@ -96,7 +95,7 @@ function LibraryNav() {
               ['novels', 'Novels', BookText]
             ] as const
           ).map(([id, label, Icon]) => (
-            <NavButton key={id} icon={Icon} label={label} nested active={here && section === id} onClick={() => switchSection(id)} />
+            <NavButton key={id} icon={Icon} label={label} nested active={here && (view === 'reader' ? id === 'manga' : view === 'novel' ? id === 'novels' : section === id)} onClick={() => switchSection(id)} />
           ))}
         </div>
       )}
@@ -109,12 +108,12 @@ function Resizer({ side, onResize }: { side: 'left' | 'right'; onResize: (w: num
     <div
       role="separator"
       aria-orientation="vertical"
-      className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-accent/40"
+      className="relative z-10 -mx-0.5 w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-accent/40"
       onPointerDown={(e) => {
         const startX = e.clientX
         const parent = (e.currentTarget as HTMLElement)[side === 'left' ? 'previousElementSibling' : 'nextElementSibling'] as HTMLElement
         const start = parent.getBoundingClientRect().width
-        const move = (ev: PointerEvent): void => onResize(Math.max(180, Math.min(640, start + (side === 'left' ? 1 : -1) * (ev.clientX - startX))))
+        const move = (ev: PointerEvent): void => onResize(Math.max(180, Math.min(640, window.innerWidth * (side === 'left' ? .26 : .38), start + (side === 'left' ? 1 : -1) * (ev.clientX - startX))))
         const up = (): void => {
           window.removeEventListener('pointermove', move)
           window.removeEventListener('pointerup', up)
@@ -178,7 +177,13 @@ function OcrStatus({ s }: { s: OcrQueueState | null }) {
 
 export function App() {
   const st = useStore()
-  const { settings, view, leftOpen, rightOpen, focusMode } = st
+  const { settings, view, leftOpen, focusMode } = st
+  const panelKey = view === 'library' || view === 'continue' ? 'libraryPanelOpen' : view === 'settings' ? 'settingsPanelOpen' : 'sidebarRightOpen'
+  const rightOpen = panelKey === 'sidebarRightOpen' ? st.rightOpen : settings[panelKey]
+  const setRight = (open: boolean): void => {
+    if (panelKey === 'sidebarRightOpen') useStore.setState({ rightOpen: open })
+    void st.updateSettings({ [panelKey]: open })
+  }
   const [dragging, setDragging] = useState(false)
   // dragover repeats every ~50 ms while a file is over the window; dragleave is unreliable (it fires per child element, and not at all
   // when the drag leaves over the title bar or is cancelled with Esc), so the overlay hides itself once dragover stops.
@@ -215,6 +220,14 @@ export function App() {
     void api('window.titleBar', cs.getPropertyValue('--bg').trim() || '#141416', THEMES[settings.theme]?.light ? '#333333' : '#cccccc').catch(() => {})
   }, [settings.theme, settings.accent, settings.japaneseFont, settings.uiFontSize, settings.motion])
 
+  // Pick the higher contrast foreground for custom accent colours.
+  useEffect(() => {
+    const rgb = settings.accent.match(/[0-9a-f]{2}/gi)?.map((c) => parseInt(c, 16) / 255)
+    if (!rgb || rgb.length !== 3) return
+    const [r, g, b] = rgb.map((v) => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    document.documentElement.style.setProperty('--on-accent', .2126 * r + .7152 * g + .0722 * b > .179 ? '#080811' : '#fff')
+  }, [settings.accent])
+
   // Global keyboard shortcuts (ignored while typing in a field).
   useEffect(() => {
     const map = { ...DEFAULT_SHORTCUTS, ...settings.shortcuts }
@@ -233,27 +246,21 @@ export function App() {
       e.preventDefault()
       if (action === 'fullscreen') void api('window.fullscreen')
       else if (action === 'focusMode') useStore.setState((s) => ({ focusMode: !s.focusMode }))
-      else if (action === 'search') {
-        useStore.setState({ rightOpen: true, rightTab: 'dict' })
-        setTimeout(() => document.getElementById('dict-search')?.focus(), 30)
-      } else if (action === 'focusDictionary') {
-        useStore.setState({ rightOpen: true, rightTab: 'dict' })
-        setTimeout(() => document.getElementById('dict-results')?.focus(), 30)
+      else if (action === 'search' || action === 'focusDictionary') {
+        if (!rightOpen) setRight(true)
+        useStore.setState({ rightTab: 'dict', focusMode: false })
+        setTimeout(() => document.getElementById(action === 'search' ? 'dict-search' : 'dict-results')?.focus(), 30)
       } else emitAction(action)
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [settings.shortcuts])
+  }, [settings.shortcuts, panelKey, rightOpen])
 
   const showLeft = leftOpen && !focusMode
   const showRight = rightOpen && !focusMode
   const setLeft = (o: boolean): void => {
     useStore.setState({ leftOpen: o })
     void api('settings.set', { sidebarLeftOpen: o })
-  }
-  const setRight = (o: boolean): void => {
-    useStore.setState({ rightOpen: o })
-    void api('settings.set', { sidebarRightOpen: o })
   }
 
   let main: ReactNode
@@ -292,6 +299,7 @@ export function App() {
   return (
     <div
       className="flex h-full flex-col"
+      style={{ '--panel-opacity': settings.panelOpacity + '%' } as React.CSSProperties}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault()
@@ -311,15 +319,15 @@ export function App() {
       }}
     >
       {!focusMode && (
-        <header className="drag flex h-9 shrink-0 items-center gap-1 border-b border-line pl-2 pr-[140px]">
-          <IconButton className="no-drag" label="Toggle navigation" onClick={() => setLeft(!leftOpen)} active={leftOpen}>
+        <header className="drag app-bar flex h-9 shrink-0 items-center gap-1 border-b border-line pl-2 pr-[140px]">
+          <IconButton className="no-drag" label="Toggle navigation" onClick={() => setLeft(!leftOpen)} aria-pressed={leftOpen}>
             <PanelLeft size={15} />
           </IconButton>
           <div className="flex items-center gap-1.5 px-1 text-[13px] font-semibold tracking-tight">
-            <BookOpen size={15} className="text-accent" /> JunkoManga
+            <span className="brand-mark" aria-hidden>純</span> JunkoManga
           </div>
           <div className="flex-1" />
-          <IconButton className="no-drag" label="Toggle learning panel" onClick={() => setRight(!rightOpen)} active={rightOpen}>
+          <IconButton className="no-drag" label="Toggle learning panel" onClick={() => setRight(!rightOpen)} active={rightOpen} aria-pressed={rightOpen}>
             <PanelRight size={15} />
           </IconButton>
         </header>
@@ -327,8 +335,8 @@ export function App() {
       <div className="flex min-h-0 flex-1">
         {showLeft && (
           <>
-            <nav className="flex shrink-0 flex-col border-r border-line bg-raised/40" style={{ width: settings.sidebarMode === 'icons' ? 56 : settings.sidebarLeftWidth }} aria-label="Main">
-              <div className={cx('flex-1 overflow-auto py-2', settings.sidebarMode !== 'full' && 'space-y-px')}>
+            <nav className="flex shrink-0 flex-col border-r border-line bg-raised" data-mode={settings.sidebarMode} style={{ width: settings.sidebarMode === 'icons' ? 56 : `min(${settings.sidebarLeftWidth}px, 26vw)` }} aria-label="Main">
+              <div className={cx('nav-items flex-1 overflow-auto py-3', settings.sidebarMode !== 'full' && 'space-y-px')}>
                 {NAV.map((n) =>
                   n.id === 'library' ? (
                     <LibraryNav key={n.id} />
@@ -339,11 +347,14 @@ export function App() {
                 {view === 'reader' && settings.sidebarMode !== 'icons' && <ReadingSidebarInfo />}
               </div>
               {settings.sidebarMode !== 'icons' && <OcrStatus s={st.ocr} />}
+              <div className="border-t border-line py-3">
+                <NavButton icon={SettingsIcon} label="Settings" active={view === 'settings'} onClick={() => st.go('settings')} />
+              </div>
             </nav>
             {settings.sidebarMode !== 'icons' && <Resizer side="left" onResize={(w) => useStore.setState((s) => ({ settings: { ...s.settings, sidebarLeftWidth: w } }))} />}
           </>
         )}
-        <main className="relative min-w-0 flex-1" onPointerUp={() => void api('settings.set', { sidebarLeftWidth: useStore.getState().settings.sidebarLeftWidth, sidebarRightWidth: useStore.getState().settings.sidebarRightWidth })}>
+        <main className="main-content relative min-w-0 flex-1" onPointerUp={() => void api('settings.set', { sidebarLeftWidth: useStore.getState().settings.sidebarLeftWidth, sidebarRightWidth: useStore.getState().settings.sidebarRightWidth })}>
           {view === 'library' && <LibraryBackdrop />}
           <div className="relative h-full" data-has-bg={view === 'library' && sectionBackground(settings.backgrounds, settings.librarySection) ? '' : undefined}>
             {main}
@@ -352,7 +363,7 @@ export function App() {
         {showRight && (
           <>
             <Resizer side="right" onResize={(w) => useStore.setState((s) => ({ settings: { ...s.settings, sidebarRightWidth: w } }))} />
-            <aside className="flex shrink-0 flex-col border-l border-line bg-raised/40" style={{ width: settings.sidebarRightWidth }} aria-label="Learning panel">
+            <aside className="flex shrink-0 flex-col border-l border-line bg-raised/40" style={{ width: `min(${settings.sidebarRightWidth}px, 38vw)` }} aria-label="Learning panel">
               <RightPanel />
             </aside>
           </>

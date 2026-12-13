@@ -46,7 +46,7 @@ const prettyKey = (c: string): string => c.replace(/Key([A-Z])/g, '$1').replace(
 function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <label className="flex cursor-pointer items-start gap-3 py-1">
-      <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" className="setting-switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>
         <span className="text-[13px]">{label}</span>
         {hint && <span className="block text-[11px] text-muted">{hint}</span>}
@@ -102,16 +102,21 @@ export function SettingsView() {
   useEffect(() => void refreshStatus(), [])
 
   return (
-    <div className="flex h-full">
-      <nav className="w-48 shrink-0 space-y-0.5 border-r border-line p-2" aria-label="Settings sections">
+    <div className="settings-page">
+      <div className="settings-title">
+        <h1 className="page-title">Settings</h1>
+        <span aria-hidden>›</span>
+        <h2>{SECTIONS.find((x) => x.id === section)?.label}</h2>
+      </div>
+      <nav className="settings-nav" aria-label="Settings sections">
         {SECTIONS.map((x) => (
-          <button key={x.id} onClick={() => setSection(x.id)} className={cx('w-full rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-hover', section === x.id && 'bg-hover text-accent')}>
+          <button key={x.id} aria-current={section === x.id} onClick={() => setSection(x.id)} className={cx('w-full rounded-md px-2.5 py-1.5 text-left text-[13px] hover:bg-hover', section === x.id && 'bg-hover text-accent')}>
             {x.label}
           </button>
         ))}
       </nav>
-      <div className="min-w-0 flex-1 overflow-auto">
-        <div className="mx-auto max-w-3xl space-y-4 p-6">
+      <div key={section} className="settings-body">
+        <div className={section === 'appearance' ? 'appearance' : 'max-w-3xl space-y-4'}>
           {section === 'appearance' && <AppearanceSettings />}
 
           {section === 'reading' && (

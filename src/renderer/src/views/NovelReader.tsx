@@ -7,14 +7,26 @@ import { onAction, useStore } from '../store'
 import { Button, IconButton, Select } from '../ui'
 import { webChapter } from '../novel/html'
 import { sentenceAround, tokenAt } from '../novel/text'
+import type { Settings } from '../../../shared/settings'
 import type { Novel, NovelChapterInfo, OcrRegion } from '../../../shared/types'
 
 /** A clicked sentence as a bubble-like selection; id and pageId 0 mean "no page" and are saved as empty. */
 const sentenceRegion = (text: string): OcrRegion => ({ id: 0, pageId: 0, x: 0, y: 0, w: 0, h: 0, lines: [], text, correctedText: null, vertical: false, readingOrder: 0, confidence: null, model: 'novel', manual: true })
 
+export function novelStyle(settings: Settings): React.CSSProperties {
+  return {
+    fontSize: settings.novelFontSize,
+    fontFamily: settings.novelFont === 'serif' ? '"Yu Mincho", "BIZ UDMincho", serif'
+      : settings.novelFont === 'sans' ? '"Yu Gothic UI", Meiryo, sans-serif' : 'var(--jp-font)',
+    '--leading': settings.novelLineHeight / 100,
+    '--ruby': settings.novelRuby / 100 + 'em'
+  } as React.CSSProperties
+}
+
 export function NovelReader() {
   const id = useStore((s) => s.novelId)!
-  const fontSize = useStore((s) => s.settings.novelFontSize)
+  const settings = useStore((s) => s.settings)
+  const fontSize = settings.novelFontSize
   const [novel, setNovel] = useState<Novel | null>(null)
   const [chapters, setChapters] = useState<NovelChapterInfo[]>([])
   const [idx, setIdx] = useState<number | null>(null)
@@ -172,7 +184,7 @@ export function NovelReader() {
         <IconButton label="Previous chapter" disabled={!idx} onClick={() => go((idx ?? 0) - 1)}>
           <ChevronLeft size={16} />
         </IconButton>
-        <Select aria-label="Chapter" className="jp h-8 max-w-[18rem]" value={idx ?? 0} onChange={(e) => go(Number(e.target.value))}>
+        <Select aria-label="Chapter" className="jp h-8 min-w-0 max-w-[18rem]" value={idx ?? 0} onChange={(e) => go(Number(e.target.value))}>
           {parts.map((p) => {
             const opts = chapters.filter((c) => c.part === p).map((c) => (
               <option key={c.idx} value={c.idx}>
@@ -200,7 +212,7 @@ export function NovelReader() {
         </IconButton>
       </div>
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto" onScroll={save}>
-        <div className="mx-auto max-w-[44em] px-8 py-10">
+        <div className="mx-auto max-w-[44em] py-10" style={{ paddingInline: settings.novelMargin }}>
           {ch?.part && <div className="jp mb-1 text-xs text-muted">{ch.part}</div>}
           {err ? (
             <div className="rounded-lg border border-line p-4 text-sm">
@@ -216,7 +228,7 @@ export function NovelReader() {
           ) : (
             <>
               {/* Cleaned on import: only text, headings, ruby and local images remain. */}
-              <div ref={body} className="novel-text jp selectable" style={{ fontSize }} onClick={(e) => void onClick(e)} dangerouslySetInnerHTML={{ __html: html }} />
+              <div ref={body} className="novel-text jp selectable" style={novelStyle(settings)} onClick={(e) => void onClick(e)} dangerouslySetInnerHTML={{ __html: html }} />
               {idx !== null && idx < chapters.length - 1 && (
                 <div className="mt-12 flex justify-center">
                   <Button variant="primary" onClick={() => go(idx + 1)}>

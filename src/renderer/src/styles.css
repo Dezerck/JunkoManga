@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "./library.css";
+@import "./appearance.css";
 
 @theme {
   --color-surface: var(--bg);
@@ -17,7 +19,7 @@
 
 :root, [data-theme="dark"] {
   --bg: #141416; --bg-raised: #1b1b1f; --bg-sunken: #0f0f11; --bg-hover: #26262b;
-  --border: #2a2a30; --text: #e7e7ea; --text-muted: #8d8d96; --reader-bg: #0c0c0d;
+  --border: #2a2a30; --text: #e7e7ea; --text-muted: #a7a7b1; --reader-bg: #0c0c0d;
 }
 [data-theme="oled"] {
   --bg: #000; --bg-raised: #0b0b0c; --bg-sunken: #000; --bg-hover: #18181b;
@@ -34,7 +36,7 @@
 }
 [data-theme="midnight"] {
   --bg: #0f1528; --bg-raised: #151c33; --bg-sunken: #0b1020; --bg-hover: #1f2844;
-  --border: #27314f; --text: #e6e3f7; --text-muted: #a39dd0; --reader-bg: #0a0e1c;
+  --border: #27314f; --text: #e6e3f7; --text-muted: #a6afca; --reader-bg: #0a0e1c;
 }
 
 html, body, #root { height: 100%; margin: 0; }
@@ -52,8 +54,8 @@ body {
 *:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 6px; }
 ruby rt { font-size: 0.55em; color: var(--text-muted); }
 .region { position: absolute; border-radius: 4px; transition: background-color .12s, box-shadow .12s; cursor: pointer; }
-.region:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
-.region.selected { background: color-mix(in srgb, var(--accent) 18%, transparent); box-shadow: 0 0 0 2px var(--accent); }
+.region:hover { background: color-mix(in srgb, var(--ocr-color, var(--accent)) var(--ocr-hover, 14%), transparent); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ocr-color, var(--accent)) 70%, transparent); }
+.region.selected { background: color-mix(in srgb, var(--ocr-color, var(--accent)) var(--ocr-alpha, 18%), transparent); box-shadow: 0 0 0 2px var(--ocr-color, var(--accent)); }
 .region.hidden-overlay { background: transparent; box-shadow: none; }
 .region.saved-word::after { content: ""; position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .region.flash { animation: flash 1.6s ease-out 2; }
@@ -93,8 +95,7 @@ html[data-vt-motion="subtle"]::view-transition-new(vt-head), html[data-vt-motion
 html[data-motion="subtle"] .vt-rise, html[data-motion="instant"] .vt-rise { animation: none; }
 /* Library background swaps cross-fade with the section switch. */
 ::view-transition-group(vt-bg) { animation-duration: 340ms; }
-/* Cover labels stay readable over a busy background. */
-[data-has-bg] .card-label { background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(6px); border-radius: 6px; padding: 3px 6px; }
+html[data-motion="instant"] [data-backdrop] { transition: none; }
 
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
@@ -102,10 +103,10 @@ html[data-motion="subtle"] .vt-rise, html[data-motion="instant"] .vt-rise { anim
 }
 
 /* Novel reader */
-.novel-text { line-height: 1.95; }
+.novel-text { line-height: var(--leading, 1.95); }
 .novel-text p { margin: 0; cursor: text; }
 .novel-text h1, .novel-text h2, .novel-text h3, .novel-text h4 { font-weight: 600; font-size: 1.25em; margin: 1.2em 0 0.8em; }
-.novel-text rt { font-size: 0.5em; }
+.novel-text rt { font-size: var(--ruby, 0.5em); }
 .novel-text img { display: block; max-width: 100%; max-height: 85vh; margin: 1.5em auto; border-radius: 6px; }
 .novel-text hr { border: 0; border-top: 1px solid var(--border); margin: 2em 0; }
 ::highlight(novel-sentence) { background-color: color-mix(in srgb, var(--accent) 24%, transparent); }

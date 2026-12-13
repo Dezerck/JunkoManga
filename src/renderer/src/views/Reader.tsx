@@ -438,9 +438,14 @@ export function Reader() {
   const pageNo = (id: number): number => (pages.find((p) => p.id === id)?.idx ?? 0) + 1
 
   return (
-    <div className="flex h-full flex-col" style={{ background: 'var(--reader-bg)' }}>
+    <div className="flex h-full flex-col" style={{
+      background: settings.readerCanvas || 'var(--reader-bg)',
+      '--ocr-color': settings.ocrHighlight || 'var(--accent)',
+      '--ocr-alpha': settings.ocrOpacity + '%',
+      '--ocr-hover': settings.ocrOpacity * .78 + '%'
+    } as React.CSSProperties}>
       {!focusMode && (
-        <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line bg-surface px-2">
+        <div className="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface px-2">
           <IconButton label="Back to library" onClick={() => useStore.setState({ view: 'library', seriesId: volume.seriesId })}>
             <ArrowLeft size={16} />
           </IconButton>
@@ -545,7 +550,7 @@ export function Reader() {
           className="min-h-0 flex-1 overflow-auto"
           onWheel={(e) => e.ctrlKey && zoomAt(e.deltaY < 0 ? 1.1 : 1 / 1.1)}
         >
-          <div className="flex flex-col items-center gap-2 py-4">
+          <div className="flex flex-col items-center py-4" style={{ gap: settings.pageGap }}>
             {units.map((u) => {
               const ord = leftToRight(u, pages, rtl)
               const l = spreadLayout(ord.map((p) => ({ pageId: p.id, aspect: aspectOf(p) })), u.link?.seam)

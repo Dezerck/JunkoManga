@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowLeft, BookOpen, BookText, FileText, Globe, Loader2, FolderInput, FolderSearch, ImagePlus, Pencil, ScanText, Search, Star, Trash2, FileArchive } from 'lucide-react'
+import { ArrowLeft, BookOpen, BookText, FileText, Globe, Loader2, FolderInput, FolderSearch, ImagePlus, Pencil, ScanText, Star, Trash2, FileArchive } from 'lucide-react'
 import { api, mediaUrl, thumbUrl } from '../api'
 import { attempt, onAction, useStore } from '../store'
 import { Badge, Button, cx, Dialog, Empty, Field, IconButton, Input, Progress, Select } from '../ui'
 import type { Novel, Series, Volume } from '../../../shared/types'
 import type { CoverStyle } from '../../../shared/settings'
+import { BookFace, CollectionStrip, NoMatches, ReadAction, seriesCover, Shelf, ShelfHeader } from '../components/Shelf'
+import { fraction, initialQuery, shelfItems, type ShelfQuery, type Collection } from '../shelfQuery'
 import { importNovelFile, importNovelUrl, NOVEL_FILTERS } from '../novel/import'
 
 function useLibrary(): { series: Series[]; reload: () => void } {
@@ -54,7 +56,6 @@ export const prefetchSeries = (id: number): void => void loadVolumes(id).then((v
 let navSeq = 0
 let vtGen = 0
 let named: HTMLElement[] = []
-let libraryScroll = 0
 const clearNames = (): void => {
   for (const el of named) el.style.viewTransitionName = ''
   named = []
@@ -74,6 +75,7 @@ function navigate(dir: 'forward' | 'back', update: () => void, from: () => Ends,
   // Instant, or reduced motion: switch at once. Subtle: header and content fade and slide. Animated: the full morph.
   const motion = useStore.getState().settings.motion
   if (motion === 'instant' || !document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return update()
+  const request = navSeq
   const gen = ++vtGen
   clearNames() // an interrupted transition may have left names behind
   tag(from(), motion === 'subtle')
@@ -81,6 +83,7 @@ function navigate(dir: 'forward' | 'back', update: () => void, from: () => Ends,
   document.documentElement.dataset.vtKind = kind
   document.documentElement.dataset.vtMotion = motion
   const t = document.startViewTransition(() => {
+    if (gen !== vtGen || request !== navSeq || useStore.getState().view !== 'library') return
     clearNames()
     flushSync(update)
     tag(to(), motion === 'subtle')
@@ -92,12 +95,16 @@ function navigate(dir: 'forward' | 'back', update: () => void, from: () => Ends,
     delete document.documentElement.dataset.vtKind
     delete document.documentElement.dataset.vtMotion
   }
+  // A newer navigation can intentionally skip this snapshot before it is ready.
+  void t.ready.catch((e) => {
+    if (e.name !== 'AbortError') console.error('Library transition failed', e)
+  })
   t.finished.then(done, done)
 }
 
 export async function openSeries(id: number, card?: HTMLElement | null): Promise<void> {
   const seq = ++navSeq
-  libraryScroll = document.querySelector('[data-library-scroll]')?.scrollTop ?? 0
+  sectionScroll.manga = document.querySelector('[data-library-scroll]')?.scrollTop ?? 0
   const vols = await loadVolumes(id).catch(() => [] as Volume[])
   await preloadCovers(vols, 180)
   if (seq !== navSeq || useStore.getState().view !== 'library') return // the user already went elsewhere
@@ -105,7 +112,7 @@ export async function openSeries(id: number, card?: HTMLElement | null): Promise
   navigate('forward', () => useStore.setState({ seriesId: id }), () => ({ card: card ?? null, screen: card?.closest('[data-library]') ?? null }), detail)
 }
 
-export const gridStyle = (c: CoverStyle): React.CSSProperties => ({ gridTemplateColumns: `repeat(auto-fill, minmax(${c.size}px, 1fr))`, gap: c.gap })
+export const gridStyle = (c: CoverStyle): React.CSSProperties => ({ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${c.size}px), 1fr))`, gap: c.gap })
 
 // ── Manga ⇄ Novels ───────────────────────────────────────────────────────────────────────────────────────────
 // The same transition: the section heading morphs, the header slides in from the side it comes from, and the
@@ -125,15 +132,14 @@ export function switchSection(to: Section): void {
     void api('settings.set', { librarySection: to })
   }
   if (st.view !== 'library') return (set(), st.go('library'))
-  if (from === to) return // the active section: leave the view as it is
-  ++navSeq // a series still loading must not open over the other section
+  ++navSeq // A second click can arrive before the first transition's update callback.
+  if (from === to) return
   const screen = (): Ends => {
     const el = document.querySelector('[data-library-section]')
     return { card: el?.querySelector('[data-vt="head"]') ?? null, screen: el } // only the heading is shared, not a cover
   }
   const scroller = document.querySelector('[data-library-section] [data-library-scroll]')
-  if (scroller && !st.seriesId) sectionScroll[from] = scroller.scrollTop
-  if (from === 'manga' && !st.seriesId) libraryScroll = sectionScroll.manga
+  if (scroller && (from === 'novels' || !st.seriesId)) sectionScroll[from] = scroller.scrollTop
   if (st.settings.motion === 'animated') riseUntil = performance.now() + 900
   navigate(to === 'novels' ? 'forward' : 'back', () => set(), screen, screen, 'section')
 }
@@ -146,7 +152,11 @@ export function closeSeries(): void {
   navigate('back', () => useStore.setState({ seriesId: null }), () => ({ card: detail, screen: detail }), () => ({ card: document.querySelector(`[data-series-card="${id}"]`), screen: document.querySelector('[data-library]') }))
 }
 
-function NovelsView() {
+function count(n: number, unit: string): string {
+  return `${n.toLocaleString()} ${unit}${n === 1 ? '' : 's'}`
+}
+
+function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: ShelfQuery) => void }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [novels, setNovels] = useState<Novel[] | null>(null)
   const [linkOpen, setLinkOpen] = useState(false)
@@ -160,9 +170,12 @@ function NovelsView() {
     return () => window.removeEventListener('junko:novels-changed', load)
   }, [load])
   useLayoutEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = sectionScroll.novels
+    const el = scroller.current
+    if (!el || !novels) return
+    el.scrollTop = sectionScroll.novels
   }, [novels !== null])
   const rising = sectionRising()
+  const shown = useMemo(() => shelfItems(novels ?? [], query), [novels, query])
   const pickFile = async (): Promise<void> => {
     const p = await api('dialog.openFile', NOVEL_FILTERS, importFolder)
     if (!p) return
@@ -171,73 +184,54 @@ function NovelsView() {
     setBusy(null)
   }
   return (
-    <div className="flex h-full flex-col" data-library-section="novels">
-      <div className="flex items-center gap-2 border-b border-line bg-surface px-5 py-3" data-vt="head">
-        <h1 className="text-base font-semibold">
-          <span data-vt="title">Novels</span>
-        </h1>
-        <div className="flex-1" />
+    <div className="library-screen" data-library-section="novels">
+      <ShelfHeader section="novels" summary={novels ? `${count(novels.length, 'novel')} · ${count(novels.reduce((sum, n) => sum + n.chapterCount, 0), 'chapter')}` : ''} query={query} onChange={setQuery}>
         {busy && (
           <span className="flex items-center gap-1.5 text-xs text-muted" role="status">
             <Loader2 size={13} className="animate-spin" /> {busy}
           </span>
         )}
-        <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setLinkOpen(true)}>
+        <Button variant="ghost" disabled={!!busy} onClick={() => setLinkOpen(true)}>
           <Globe size={14} /> Import from link
         </Button>
-        <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void pickFile()}>
+        <Button variant="primary" disabled={!!busy} onClick={() => void pickFile()}>
           <FileText size={14} /> Import EPUB / PDF / TXT
         </Button>
-      </div>
-      <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-5" data-library-scroll data-vt="body">
+      </ShelfHeader>
+      <div ref={scroller} className="shelf-body" data-library-scroll data-vt="body" onScroll={(e) => { sectionScroll.novels = e.currentTarget.scrollTop }}>
         {novels && !novels.length ? (
-          <div className={cx(rising && 'vt-rise')}>
+          <div className={cx('shelf-message', rising && 'vt-rise')}>
             <Empty icon={<BookText size={36} />} title="No novels yet">
               Import an EPUB, a PDF with text, or a TXT file (Aozora Bunko ruby like <span className="jp">｜漢字《かんじ》</span> becomes furigana), or paste a link to a web novel such as Syosetu. You can also drag a file onto this window.
             </Empty>
           </div>
         ) : (
-          <div className="grid" style={gridStyle(covers)}>
-            {novels?.map((n, i) => (
-              <div key={n.id} className={cx('group relative', rising && 'vt-rise')} style={rising ? ({ '--i': i } as React.CSSProperties) : undefined} data-novel-card={n.id}>
-                <button onClick={() => useStore.setState({ view: 'novel', novelId: n.id, focusMode: false })} className="block w-full text-left" aria-label={`Read ${n.title}`} title={covers.layout === 'wall' ? n.title : undefined}>
-                  <div className="relative aspect-[7/10] overflow-hidden rounded-lg border border-line bg-sunken shadow-sm transition-transform group-hover:-translate-y-0.5">
-                    {n.cover ? (
-                      <img src={mediaUrl(n.cover)} loading="lazy" alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      <div className="jp flex h-full flex-col justify-between p-3 pt-9">
-                        <div className="line-clamp-5 text-sm font-semibold leading-snug">{n.title}</div>
-                        <div className="text-[11px] text-muted">{n.author}</div>
-                      </div>
-                    )}
-                    <span className="absolute left-2 top-2 uppercase">
-                      <Badge>{n.source}</Badge>
-                    </span>
-                  </div>
-                  {covers.layout === 'detailed' && (
-                    <div className="card-label mt-2">
-                      <div className="jp truncate text-[13px] font-medium">{n.title}</div>
-                      <div className="mb-1 text-[11px] text-muted">
-                        {n.lastReadAt ? `Chapter ${n.chapterIdx + 1} of ${n.chapterCount}` : `${n.chapterCount} chapter${n.chapterCount === 1 ? '' : 's'}`}
-                      </div>
-                      <Progress value={n.lastReadAt ? (n.chapterIdx + n.position) / n.chapterCount : 0} />
-                    </div>
-                  )}
-                </button>
-                <IconButton
-                  label={`Remove ${n.title}`}
-                  className="absolute right-1.5 top-1.5 h-7 w-7 bg-surface/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                  onClick={async () => {
-                    if (!confirm(`Remove "${n.title}" from the library? The file on disk is not touched; saved words and sentences are kept.`)) return
-                    await attempt(() => api('novels.delete', n.id))
-                    load()
-                  }}
-                >
-                  <Trash2 size={13} />
-                </IconButton>
-              </div>
-            ))}
-          </div>
+          <Shelf covers={covers}>
+            {novels && !shown.length && <NoMatches reset={() => setQuery(initialQuery)} />}
+            {shown.map((n, i) => {
+              const read = (): void => useStore.setState({ view: 'novel', novelId: n.id, focusMode: false })
+              const info = n.lastReadAt ? `Chapter ${n.chapterIdx + 1} of ${n.chapterCount}` : `${n.chapterCount} chapter${n.chapterCount === 1 ? '' : 's'}`
+              return (
+                <div key={n.id} className={cx('book group', rising && 'vt-rise')} style={{ '--i': i } as React.CSSProperties} data-novel-card={n.id}>
+                  <button onClick={read} className="book-open" aria-label={`Read ${n.title}`} title={n.title}>
+                    <BookFace book={{ ...n, cover: n.cover ? mediaUrl(n.cover) : null, progress: fraction(n), info }} />
+                  </button>
+                  {covers.layout === 'detailed' && <ReadAction title={n.title} resume={!!n.lastReadAt} onClick={read} />}
+                  <IconButton
+                    label={`Remove ${n.title}`}
+                    className="book-remove"
+                    onClick={async () => {
+                      if (!confirm(`Remove "${n.title}" from the library? The file on disk is not touched; saved words and sentences are kept.`)) return
+                      await attempt(() => api('novels.delete', n.id))
+                      load()
+                    }}
+                  >
+                    <Trash2 size={13} />
+                  </IconButton>
+                </div>
+              )
+            })}
+          </Shelf>
         )}
       </div>
       <ImportLinkDialog open={linkOpen} onClose={() => setLinkOpen(false)} />
@@ -297,23 +291,14 @@ function ImportLinkDialog({ open, onClose }: { open: boolean; onClose: () => voi
   )
 }
 
-const Cover = ({ pageId, custom, className }: { pageId: number | null; custom?: string | null; className?: string }) =>
-  custom || pageId ? (
-    <img src={custom ? mediaUrl(custom) : thumbUrl(pageId!)} loading="lazy" decoding="async" alt="" className={cx('h-full w-full object-cover', className)} />
-  ) : (
-    <div className="flex h-full w-full items-center justify-center bg-sunken text-muted">
-      <BookOpen size={28} />
-    </div>
-  )
-
 export function Library({ onImport }: { onImport?: (p: string, series?: string) => void }) {
   const { series, reload } = useLibrary()
   const seriesId = useStore((s) => s.seriesId)
   const section = useStore((s) => s.settings.librarySection)
   const covers = useStore((s) => s.settings.mangaCovers)
-  const [q, setQ] = useState('')
-  const [filter, setFilter] = useState('all')
-  const [collections, setCollections] = useState<{ id: number; name: string; seriesIds: number[] }[]>([])
+  const [query, setQuery] = useState(initialQuery)
+  const [novelQuery, setNovelQuery] = useState(initialQuery)
+  const [collections, setCollections] = useState<Collection[]>([])
   useEffect(() => void api('library.collections').then(setCollections), [series])
 
   const pick = async (kind: 'folder' | 'archive', series?: string): Promise<void> => {
@@ -322,49 +307,26 @@ export function Library({ onImport }: { onImport?: (p: string, series?: string) 
     if (p) onImport?.(p, series)
   }
 
-  const shown = useMemo(() => {
-    let s = series
-    if (q) s = s.filter((x) => (x.title + ' ' + (x.author ?? '')).toLowerCase().includes(q.toLowerCase()))
-    if (filter === 'fav') s = s.filter((x) => x.favorite)
-    else if (filter.startsWith('c:')) {
-      const c = collections.find((c) => c.id === Number(filter.slice(2)))
-      s = s.filter((x) => c?.seriesIds.includes(x.id))
-    }
-    return s
-  }, [series, q, filter, collections])
+  const shown = useMemo(() => shelfItems(series, query, collections), [series, query, collections])
+  const selected = collections.find((c) => query.filter === 'c:' + c.id)
 
   // Back from a series: return to where the grid was scrolled (runs inside the transition's update).
   const scroller = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (!seriesId && scroller.current) scroller.current.scrollTop = libraryScroll
+    const el = scroller.current
+    if (seriesId || !el || !series.length) return
+    el.scrollTop = sectionScroll.manga
   }, [seriesId, series.length > 0, section])
 
-  if (section === 'novels') return <NovelsView />
+  if (section === 'novels') return <NovelsView query={novelQuery} setQuery={setNovelQuery} />
   const rising = sectionRising()
   if (seriesId) return <SeriesDetail id={seriesId} allSeries={series} collections={collections} reload={reload} onImport={pick} />
 
   return (
-    <div className="flex h-full flex-col" data-library data-library-section="manga">
-      <div className="flex items-center gap-2 border-b border-line bg-surface px-5 py-3" data-vt="head">
-        <h1 className="text-base font-semibold">
-          <span data-vt="title">Manga</span>
-        </h1>
-        <div className="relative ml-4 w-64">
-          <Search size={14} className="absolute left-2.5 top-2 text-muted" />
-          <Input aria-label="Search library" placeholder="Search series…" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-        <Select aria-label="Filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
-          <option value="all">All series</option>
-          <option value="fav">Favorites</option>
-          {collections.map((c) => (
-            <option key={c.id} value={`c:${c.id}`}>
-              {c.name}
-            </option>
-          ))}
-        </Select>
-        <div className="flex-1" />
-        <Button
-          variant="ghost"
+    <div className="library-screen" data-library data-library-section="manga">
+      <ShelfHeader section="manga" summary={`${series.length} series · ${count(series.reduce((sum, x) => sum + x.volumeCount, 0), 'volume')}`} query={query} onChange={setQuery} collections={collections}>
+        <IconButton
+          label="Relocate missing volumes"
           onClick={async () => {
             const root = await api('dialog.openFolder', 'Where did your manga move to?')
             if (root) {
@@ -374,63 +336,53 @@ export function Library({ onImport }: { onImport?: (p: string, series?: string) 
             }
           }}
         >
-          <FolderSearch size={14} /> Relocate missing
-        </Button>
+          <FolderSearch size={16} />
+        </IconButton>
         <Button onClick={() => pick('archive')}>
           <FileArchive size={14} /> Import CBZ
         </Button>
         <Button variant="primary" onClick={() => pick('folder')}>
           <FolderInput size={14} /> Import folder
         </Button>
-      </div>
-      {!series.length ? (
-        <Empty icon={<BookOpen size={36} />} title="Your library is empty">
-          Import a manga folder — either a single volume of images or a parent folder like <span className="jp">Usogui/</span> containing volume folders. You can also drag a folder onto this window.
-        </Empty>
-      ) : (
-        <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-5" data-library-scroll data-vt="body">
-          <div className="grid" style={gridStyle(covers)}>
-            {shown.map((s, i) => (
-              <div key={s.id} className={cx('group', rising && 'vt-rise')} style={rising ? ({ '--i': i } as React.CSSProperties) : undefined} data-series-card={s.id}>
-                <button
-                  onClick={(e) => void openSeries(s.id, e.currentTarget.parentElement)}
-                  onPointerEnter={() => prefetchSeries(s.id)}
-                  onFocus={() => prefetchSeries(s.id)}
-                  className="block w-full text-left"
-                  aria-label={`Open ${s.title}`}
-                  title={covers.layout === 'wall' ? s.title : undefined}
-                >
-                  <div data-vt="cover" className="relative aspect-[7/10] overflow-hidden rounded-lg border border-line bg-sunken shadow-sm transition-transform group-hover:-translate-y-0.5">
-                    <Cover pageId={s.coverPageId} custom={s.customCover} />
-                    {s.favorite && <Star size={14} className="absolute right-2 top-2 fill-warn text-warn drop-shadow" />}
-                  </div>
-                  {covers.layout === 'detailed' && (
-                    <div className="card-label mt-2">
-                      <div className="jp truncate text-[13px] font-medium">
-                        <span data-vt="title">{s.title}</span>
-                      </div>
-                      <div className="mb-1 text-[11px] text-muted">
-                        {s.volumeCount} vol · {s.pageCount ? Math.round((s.pagesRead / s.pageCount) * 100) : 0}% read
-                      </div>
-                      <Progress value={s.pageCount ? s.pagesRead / s.pageCount : 0} />
-                    </div>
-                  )}
-                </button>
-                {covers.layout === 'detailed' && s.lastVolumeId && (
-                  <button className="card-label mt-1 text-[11px] text-accent hover:underline" onClick={() => useStore.getState().openReader(s.lastVolumeId!)}>
-                    Continue reading
-                  </button>
-                )}
-              </div>
-            ))}
+      </ShelfHeader>
+      <div ref={scroller} className="shelf-body" data-library-scroll data-vt="body" onScroll={(e) => { sectionScroll.manga = e.currentTarget.scrollTop }}>
+        {!series.length ? (
+          <div className="shelf-message">
+            <Empty icon={<BookOpen size={36} />} title="Your library is empty">
+              Import a folder of manga volumes or a CBZ archive. You can also drop them here.
+            </Empty>
           </div>
-        </div>
-      )}
+        ) : !shown.length ? (
+          <NoMatches reset={() => setQuery(initialQuery)} />
+        ) : (
+          <>
+            {selected && <div className="shelf-message"><CollectionStrip collection={selected} series={series} />{selected.name}</div>}
+            <Shelf covers={covers}>
+              {shown.map((s, i) => (
+                <div key={s.id} className={cx('book', rising && 'vt-rise')} style={{ '--i': i } as React.CSSProperties} data-series-card={s.id}>
+                  <button
+                    onClick={(e) => void openSeries(s.id, e.currentTarget.parentElement)}
+                    onPointerEnter={() => prefetchSeries(s.id)}
+                    onFocus={() => prefetchSeries(s.id)}
+                    className="book-open"
+                    aria-label={`Open ${s.title}`}
+                    title={s.title}
+                  >
+                    <BookFace book={{ ...s, cover: seriesCover(s), progress: fraction(s), info: `${s.volumeCount} vol · ${Math.round(fraction(s) * 100)}% read` }} />
+                  </button>
+                  {covers.layout !== 'wall' && s.lastVolumeId &&
+                    <ReadAction title={s.title} resume onClick={() => useStore.getState().openReader(s.lastVolumeId!)} />}
+                </div>
+              ))}
+            </Shelf>
+          </>
+        )}
+      </div>
     </div>
   )
 }
 
-function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: number; allSeries: Series[]; collections: { id: number; name: string; seriesIds: number[] }[]; reload: () => void; onImport: (kind: 'folder' | 'archive', series: string) => void }) {
+function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: number; allSeries: Series[]; collections: Collection[]; reload: () => void; onImport: (kind: 'folder' | 'archive', series: string) => void }) {
   const series = allSeries.find((s) => s.id === id)
   const [vols, setVols] = useState<Volume[]>(() => volCache.get(id) ?? []) // filled before the transition starts
   const [edit, setEdit] = useState(false)
@@ -447,13 +399,13 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
   let rise = 0
 
   return (
-    <div className="flex h-full flex-col" data-series-detail={id} data-library-section="manga">
-      <div className="flex items-center gap-3 border-b border-line bg-surface px-5 py-3" data-vt="head">
+    <div className="library-screen" data-series-detail={id} data-library-section="manga">
+      <div className="shelf-head flex flex-wrap items-center gap-2" data-vt="head">
         <IconButton label="Back to library" onClick={back}>
           <ArrowLeft size={16} />
         </IconButton>
         <div className="min-w-0">
-          <h1 className="jp truncate text-base font-semibold">
+          <h1 className="jp page-title truncate">
             <span data-vt="title">{series.title}</span>
           </h1>
           {series.author && <div className="jp text-xs text-muted">{series.author}</div>}
@@ -480,13 +432,13 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
           <ScanText size={14} /> OCR whole series
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto p-5" data-vt="body">
+      <div className="shelf-body" data-vt="body">
         <div className="grid" style={gridStyle(covers)}>
           {vols.map((v) => (
-            <div key={v.id} className={cx('group', v !== target && 'vt-rise')} style={v !== target ? ({ '--i': rise++ } as React.CSSProperties) : undefined}>
+            <div key={v.id} className={cx('group volume', v !== target && 'vt-rise')} style={v !== target ? ({ '--i': rise++ } as React.CSSProperties) : undefined}>
               <button disabled={v.missing} onClick={() => openReader(v.id)} className="block w-full text-left" aria-label={`Read volume ${v.number ?? v.title}`}>
-                <div data-vt={v === target ? 'cover' : undefined} className={cx('relative aspect-[7/10] overflow-hidden rounded-lg border border-line bg-sunken transition-transform group-hover:-translate-y-0.5', v.missing && 'opacity-40')}>
-                  <Cover pageId={v.coverPageId} />
+                <div data-vt={v === target ? 'cover' : undefined} className={cx('relative aspect-[7/10] overflow-hidden rounded-lg bg-sunken', v.missing && 'opacity-40')}>
+                  {v.coverPageId ? <img src={thumbUrl(v.coverPageId)} loading="lazy" decoding="async" alt="" className="h-full w-full object-cover" /> : <BookOpen className="m-auto" />}
                   {v.completed && (
                     <span className="absolute left-1.5 top-1.5">
                       <Badge tone="ok">Read</Badge>
@@ -494,10 +446,10 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
                   )}
                 </div>
               </button>
-              <div className="card-label mt-2">
+              <div className="volume-label">
               <div className="flex items-center justify-between">
                 <span className="text-[13px] font-medium">Vol. {v.number ?? '—'}</span>
-                <IconButton label="Edit volume" className="h-6 w-6 opacity-0 group-hover:opacity-100" onClick={() => setEditVol(v)}>
+                <IconButton label="Edit volume" className="h-6 w-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => setEditVol(v)}>
                   <Pencil size={12} />
                 </IconButton>
               </div>
@@ -534,7 +486,7 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
   )
 }
 
-function SeriesEditor({ series, allSeries, collections, onDone }: { series: Series; allSeries: Series[]; collections: { id: number; name: string; seriesIds: number[] }[]; onDone: () => void }) {
+function SeriesEditor({ series, allSeries, collections, onDone }: { series: Series; allSeries: Series[]; collections: Collection[]; onDone: () => void }) {
   const [mergeTarget, setMergeTarget] = useState('')
   const [title, setTitle] = useState(series.title)
   const [author, setAuthor] = useState(series.author ?? '')
@@ -593,6 +545,7 @@ function SeriesEditor({ series, allSeries, collections, onDone }: { series: Seri
                   void refreshCols()
                 }}
               />
+              <CollectionStrip collection={c} series={allSeries} />
               {c.name}
             </label>
           ))}
