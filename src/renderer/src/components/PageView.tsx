@@ -41,9 +41,10 @@ export function PageView({ page, width, height, regions, showOverlay, drawing, f
   const [draft, setDraft] = useState<Rect | null>(null)
   const [failed, setFailed] = useState(false)
 
+  // Not clamped to this page: a box may run on into the other page of a spread (the reader splits it per page).
   const norm = (e: React.PointerEvent): { x: number; y: number } => {
     const r = ref.current!.getBoundingClientRect() // includes CSS zoom/pan transforms
-    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }
+    return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }
   }
 
   const hasSaved = (r: OcrRegion): boolean => {
