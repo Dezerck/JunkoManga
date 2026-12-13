@@ -491,7 +491,8 @@ function UpdateSettings() {
   return <Card title="App updates">
     {info && <p>Installed version {info.version}</p>}
     {info?.supported === false ? <p className="text-sm text-muted">Use the Windows installer edition for in-app updates.</p> : <>
-      <Field label="Release folder" hint="Put the extracted JunkoManga update in a local folder or shared drive.">
+      <p className="text-sm text-muted">{settings.updateFolder ? 'Updates come from the release folder below.' : 'Updates come from JunkoManga’s GitHub Releases.'}</p>
+      <Field label="Release folder (optional)" hint="Only if you build releases yourself or share them through a folder. Leave empty to use GitHub.">
         <div className="flex items-center gap-2">
           <Button disabled={busy} onClick={async () => {
             const folder = await api('dialog.openFolder', 'Choose your JunkoManga release folder')
@@ -501,10 +502,14 @@ function UpdateSettings() {
               setChecked(false)
             }
           }}>Choose folder…</Button>
-          <span className="break-all text-xs text-muted">{settings.updateFolder}</span>
+          {settings.updateFolder && <><span className="break-all text-xs text-muted">{settings.updateFolder}</span><Button variant="ghost" size="sm" disabled={busy} onClick={async () => {
+            await updateSettings({ updateFolder: '' })
+            setRelease(null)
+            setChecked(false)
+          }}>Use GitHub</Button></>}
         </div>
       </Field>
-      <Button disabled={!settings.updateFolder || busy || !info} onClick={async () => {
+      <Button disabled={busy || !info} onClick={async () => {
         setBusy(true)
         setRelease(null)
         const version = await attempt(() => api('updates.check'))
@@ -512,7 +517,7 @@ function UpdateSettings() {
         setChecked(version !== undefined)
         setBusy(false)
       }}>Check for updates</Button>
-      {checked && !release && <p role="status" className="text-sm">You have the latest version in this folder.</p>}
+      {checked && !release && <p role="status" className="text-sm">You have the latest version.</p>}
       {release && <div className="flex items-center gap-3">
         <span>Version {release} is available.</span>
         <Button variant="primary" disabled={busy} onClick={async () => {

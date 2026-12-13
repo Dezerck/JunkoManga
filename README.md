@@ -106,15 +106,13 @@ npm run dist       # builds dist/JunkoManga-Setup-*.exe and dist/JunkoManga-Port
 npm run release    # bumps the patch version, then runs dist (signed update included)
 ```
 
-### Updating the installed app from this repo
+### Updates
 
-The installed edition updates itself from a folder; the portable exe does not.
+Installed copies (not the portable exe) update from this project's GitHub Releases: **Settings › Updates › Check for updates → Update and restart**. The app downloads `JunkoManga-update.json` and the installer, checks the Ed25519 signature and the installer's SHA-256, then runs the installer silently. Library, settings and saved data stay.
 
-1. Once: in the app, **Settings › Updates › Choose folder…** → this repo's `dist` folder.
-2. To ship your latest commit: double-click `Release.cmd` in the repo folder (or run `npm run release`). It raises the version (1.0.1 → 1.0.2), builds, and writes `dist/JunkoManga-update.json`, signed with the private key in `.junko-dev/update-private.pem`. Without that key, the build has no update file and the app finds nothing.
-3. In the app: **Check for updates → Update and restart**. The app checks the signature and the installer's SHA-256, then runs the installer silently. Your library, settings and saved data stay.
+To ship your latest commit, double-click `Release.cmd` (or run `npm run release`). It raises the version, builds, signs with `.junko-dev/update-private.pem`, commits the version bump, pushes `master`, and creates a GitHub release with the installer, portable exe and signed manifest (needs `gh auth login`).
 
-Only versions newer than the installed one are offered, so always use `npm run release` (or bump `version` in package.json) rather than plain `npm run dist`. Keep `update-private.pem` private and backed up: losing it means future builds can't update existing installs until the public key in `src/main/update-public-key.json` is replaced and that build is installed by hand.
+A **Release folder** in Settings overrides GitHub, for testing a build from `dist` before publishing (`npm run dist` builds without publishing). Keep `update-private.pem` private and backed up: without it, future builds can't update existing installs until the public key in `src/main/update-public-key.json` is replaced and that build is installed by hand.
 
 Project layout:
 

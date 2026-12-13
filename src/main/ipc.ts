@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync, rmSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { readRelease, stageRelease } from './updates'
+import { downloadGithubRelease, readRelease, stageRelease } from './updates'
 import * as lib from './library'
 import * as ocr from './ocr'
 import * as vocab from './vocab'
@@ -47,16 +47,27 @@ const invalidateSaved = <T>(v: T): T => ((savedFormCache = null), v)
 // Every function the renderer may call. Arguments are plain JSON from our own UI; ids are coerced to numbers.
 export const handlers = {
   'updates.info': () => ({ version: app.getVersion(), supported: canUpdate() }),
-  'updates.check': async () => (await readRelease(getSettings().updateFolder, app.getVersion()))?.version ?? null,
+  // A chosen release folder wins; otherwise updates come from the project's GitHub Releases.
+  'updates.check': async () => {
+    const folder = getSettings().updateFolder
+    if (folder) return (await readRelease(folder, app.getVersion()))?.version ?? null
+    const dir = await downloadGithubRelease(join(tmpDir, 'updates'), false)
+    try {
+      return (await readRelease(dir, app.getVersion()))?.version ?? null
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
   'updates.install': async (version: string) => {
     if (!canUpdate()) throw new Error('In-app installation requires the installed Windows edition.')
     if (installingUpdate) throw new Error('An update is already being prepared.')
     installingUpdate = true
     try {
-      const folder = getSettings().updateFolder
+      const folder = getSettings().updateFolder || (await downloadGithubRelease(join(tmpDir, 'updates'), true))
       const release = await readRelease(folder, app.getVersion())
       if (!release || release.version !== version) throw new Error('The available release changed. Check for updates again.')
       const installer = await stageRelease(folder, release, join(tmpDir, 'updates'))
+      if (!getSettings().updateFolder) rmSync(folder, { recursive: true, force: true })
       // NSIS reuses its registered installation directory, preserves app data, and relaunches the reader.
       const child = spawn(installer, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true })
       await new Promise<void>((resolve, reject) => {
