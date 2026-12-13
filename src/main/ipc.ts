@@ -160,8 +160,8 @@ export const handlers = {
   'ocr.updateText': (id: number, text: string | null) => ocr.updateRegionText(Number(id), text == null ? null : learnReadings(String(text))),
   'ocr.updateBox': (id: number, box: Rect) => ocr.updateRegionBox(Number(id), box),
   'ocr.delete': (id: number) => ocr.deleteRegion(Number(id)),
-  'ocr.addRegion': (pageId: number, box: Rect, text?: string) => ocr.addManualRegion(Number(pageId), box, text),
-  'ocr.reprocessRegion': (id: number) => ocr.reprocessRegion(Number(id)),
+  'ocr.addRegion': (pageId: number, box: Rect, text?: string, spread?: SpreadSource | null) => ocr.addManualRegion(Number(pageId), box, text, spread),
+  'ocr.reprocessRegion': (id: number, spread?: SpreadSource | null) => ocr.reprocessRegion(Number(id), spread),
   'ocr.reprocessPage': (pageId: number) => ocr.reprocessPage(Number(pageId)),
   'ocr.consent': (url: string) => setSettings({ ocrHttp: { ...getSettings().ocrHttp, consentedUrl: url } }),
 

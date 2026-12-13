@@ -138,6 +138,11 @@ async function writeContext(img: Electron.NativeImage, quality: number, maxWidth
  * and saves it like saveCrop. Pages are composed in memory at the first page's resolution; files are only read.
  */
 export async function saveSpreadCrop(src: SpreadSource, rect: Rect, quality: number, maxWidth: number): Promise<string> {
+  return writeContext(await spreadCropImage(src, rect), quality, maxWidth)
+}
+
+/** The part of a spread under `rect` (0..1 of the spread as laid out on screen), stitched from both pages. */
+export async function spreadCropImage(src: SpreadSource, rect: Rect): Promise<Electron.NativeImage> {
   const imgs = await Promise.all(src.pages.map(async (p) => nativeImage.createFromBuffer(await pageBuffer(Number(p.id)))))
   const sizes = imgs.map((i) => i.getSize())
   if (sizes.some((z) => !z.width || !z.height)) throw new Error('Could not decode the page image')
@@ -163,7 +168,7 @@ export async function saveSpreadCrop(src: SpreadSource, rect: Rect, quality: num
       if (x1 > x0) bmp.copy(out, ((y - cy) * cw + (x0 - cx)) * 4, ((y - top) * iw + (x0 - pageLeft)) * 4, ((y - top) * iw + (x1 - pageLeft)) * 4)
     }
   })
-  return writeContext(nativeImage.createFromBitmap(out, { width: cw, height: ch }), quality, maxWidth)
+  return nativeImage.createFromBitmap(out, { width: cw, height: ch })
 }
 
 export const mediaPath = (rel: string): string => inside(mediaDir, rel)

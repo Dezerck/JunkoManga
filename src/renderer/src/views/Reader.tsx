@@ -5,7 +5,7 @@ import {
   ArrowLeft, ArrowLeftRight, Bookmark, Columns2, Expand, Eye, EyeOff, GalleryHorizontal, Link2, Maximize, Minus, Plus, RotateCcw, ScanText, SquareDashedMousePointer, Unlink, ZoomIn
 } from 'lucide-react'
 import { api, on, pageUrl, thumbUrl } from '../api'
-import { attempt, joinParts, onAction, regionText, useStore } from '../store'
+import { attempt, onAction, regionText, useStore } from '../store'
 import { Badge, Button, cx, IconButton, Input, Select } from '../ui'
 import { PageView, type RegionAction } from '../components/PageView'
 import { RegionCard } from '../components/RegionCard'
@@ -279,7 +279,7 @@ export function Reader() {
           setEditing(true)
           break
         case 'reprocess': {
-          const nr = await attempt(() => api('ocr.reprocessRegion', r.id), 'Bubble re-recognised')
+          const nr = await attempt(() => api('ocr.reprocessRegion', r.id, useStore.getState().ctx?.spread ?? null), 'Bubble re-recognised')
           if (nr) (await loadRegions(r.pageId), s.selectRegion(nr))
           break
         }
@@ -296,19 +296,13 @@ export function Reader() {
   const onDraw = useCallback(
     async (pageId: number, rect: Rect) => {
       setDrawing(false)
-      const parts = splitAcrossPages(pageId, rect)
-      if (!parts.length) return
       toast('info', ocrReady ? 'Recognising selected region…' : 'Region added — type its text.')
-      const made: OcrRegion[] = []
-      for (const part of parts) {
-        const r = await attempt(() => api('ocr.addRegion', part.pageId, part.rect, ocrReady ? undefined : ''))
-        if (!r) return
-        made.push(r)
-        await loadRegions(part.pageId)
-      }
-      // A box across both pages of a spread becomes one region per page, read together as one line.
-      selectRegion(joinParts(made))
-      if (made.length === 1 && (!ocrReady || !made[0].text)) setEditing(true)
+      // The box may run on into the other page of a spread; the main process reads it as one stitched image.
+      const r = await attempt(() => api('ocr.addRegion', pageId, rect, ocrReady ? undefined : '', useStore.getState().ctx?.spread ?? null))
+      if (!r) return
+      await loadRegions(pageId)
+      selectRegion(r)
+      if (!ocrReady || !r.text) setEditing(true)
     },
     [ocrReady, loadRegions]
   )
@@ -386,14 +380,14 @@ export function Reader() {
 
   const showOverlay = settings.showOcrOverlay
   const status = page.ocrStatus
-  const pageProps = (p: Page, w: number, h: number, lazy = false) => (
+  const pageProps = (p: Page, w: number, h: number, lazy = false, spill: OcrRegion[] = []) => (
     <PageView
       key={p.id}
       page={p}
       width={w}
       height={h}
       lazy={lazy}
-      regions={regions[p.id] ?? []}
+      regions={spill.length ? [...(regions[p.id] ?? []), ...spill] : regions[p.id] ?? []}
       showOverlay={showOverlay}
       drawing={drawing}
       flashId={flashId}
@@ -407,11 +401,20 @@ export function Reader() {
   )
   const vWidth = Math.min(size.w - 32, settings.fitMode === 'width' ? size.w - 32 : 900) * zoom
   /** One page of a unit, clipped to its visible slice (seam trim). The page and its OCR layer keep their full size. */
-  const renderPart = (p: Page, part: LayoutPart, h: number, joined: boolean, k: number, lazy = false) => (
+  const renderPart = (p: Page, part: LayoutPart, h: number, joined: boolean, k: number, lazy = false, parts: LayoutPart[] = [], pages: Page[] = []) => (
     <div key={p.id} className="absolute overflow-hidden" style={{ left: part.x * h - (joined && k > 0 ? 0.5 : 0), top: part.y * h, width: part.w * h + (joined && k > 0 ? 0.5 : 0), height: h }}>
-      <div style={{ marginLeft: -part.clipX0 * part.aspect * h }}>{pageProps(p, part.aspect * h, h, lazy)}</div>
+      <div style={{ marginLeft: -part.clipX0 * part.aspect * h }}>{pageProps(p, part.aspect * h, h, lazy, joined ? spillFrom(part, parts, pages) : [])}</div>
     </div>
   )
+  /** Boxes drawn across the gutter belong to one page; the part past its edge is shown on the other page too (same id). */
+  const spillFrom = (part: LayoutPart, parts: LayoutPart[], pages: Page[]): OcrRegion[] =>
+    parts.flatMap((q, j) =>
+      q === part || !pages[j]
+        ? []
+        : (regions[pages[j].id] ?? [])
+            .filter((r) => r.x < -0.001 || r.x + r.w > 1.001)
+            .map((r) => ({ ...r, x: (q.x - q.clipX0 * q.aspect + r.x * q.aspect - (part.x - part.clipX0 * part.aspect)) / part.aspect, y: r.y + q.y - part.y, w: (r.w * q.aspect) / part.aspect }))
+    )
 
   // Spread controls act on concrete page pairs.
   const pairRow = (a: Page, b: Page): SpreadRow | undefined => spreadRows.find((r) => r.firstPageId === a.id && r.secondPageId === b.id)
@@ -550,7 +553,7 @@ export function Reader() {
               const h = Math.min(vWidth / aspectOf(ord[0]), Math.max(vWidth, (size.w - 32) * zoom) / l.width)
               return (
                 <div key={ord[0].id} data-idx={u.pages[0]} className="relative shrink-0" style={{ width: l.width * h, height: l.height * h }}>
-                  {l.parts.map((part, k) => renderPart(ord[k], part, h, !!u.link, k, Math.abs(u.pages[0] - idx) > 2))}
+                  {l.parts.map((part, k) => renderPart(ord[k], part, h, !!u.link, k, Math.abs(u.pages[0] - idx) > 2, l.parts, ord))}
                 </div>
               )
             })}
@@ -594,7 +597,7 @@ export function Reader() {
             data-spread={unit.link ? unit.link.source : undefined}
             style={{ width: geo.total, height: geo.height, transform: `translate(-50%, -50%) translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
           >
-            {lay.parts.map((part, k) => renderPart(ordered[k], part, geo.h, !!unit.link, k))}
+            {lay.parts.map((part, k) => renderPart(ordered[k], part, geo.h, !!unit.link, k, false, lay.parts, ordered))}
           </div>
           {suggestion && (
             <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-line bg-raised/95 px-3 py-1.5 text-xs shadow-lg" onPointerDown={(e) => e.stopPropagation()} role="status">
@@ -855,19 +858,3 @@ function Thumbs({ pages, current, rtl, onPick, linkOf, pairRow, onAct }: {
   )
 }
 
-/** Splits a box drawn from one page (in its 0..1 coordinates, possibly running past its edges) into the parts that
- *  fall on each page on screen, ordered for reading: left to right for a wide box, right to left for a tall one. */
-export function splitAcrossPages(pageId: number, rect: Rect): { pageId: number; rect: Rect }[] {
-  const from = document.querySelector(`[data-page-id="${pageId}"]`)?.getBoundingClientRect()
-  if (!from) return []
-  const L = from.left + rect.x * from.width, T = from.top + rect.y * from.height
-  const R = L + rect.w * from.width, B = T + rect.h * from.height
-  const parts = [...document.querySelectorAll<HTMLElement>('[data-page-id]')].flatMap((el) => {
-    const b = el.getBoundingClientRect()
-    const x0 = Math.max(L, b.left), x1 = Math.min(R, b.right), y0 = Math.max(T, b.top), y1 = Math.min(B, b.bottom)
-    if (x1 - x0 < 0.01 * b.width || y1 - y0 < 0.01 * b.height) return []
-    return [{ pageId: Number(el.dataset.pageId), left: x0, rect: { x: (x0 - b.left) / b.width, y: (y0 - b.top) / b.height, w: (x1 - x0) / b.width, h: (y1 - y0) / b.height } }]
-  })
-  const wide = R - L >= B - T
-  return parts.sort((a, b) => (wide ? a.left - b.left : b.left - a.left)).map(({ pageId, rect }) => ({ pageId, rect }))
-}

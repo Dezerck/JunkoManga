@@ -4,12 +4,17 @@ import { extname } from 'node:path'
 import { db, now } from '../db'
 import { getSettings } from '../settings'
 import { broadcast } from '../events'
-import { pageBuffer, pageFilePath } from '../images'
+import { pageBuffer, pageFilePath, spreadCropImage } from '../images'
 import { pageLocation } from '../library'
 import { LocalWorker } from './local'
 import { httpOcr, type RawBlock } from './http'
 import { iou, orderLines, readingOrder } from './order'
 import type { OcrQueueState, OcrRegion, Rect } from '../../shared/types'
+import { pageRectToLayout, spreadLayout, type SpreadSource } from '../../shared/spread'
+import { writeFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { tmpDir } from '../db'
 
 export const worker = new LocalWorker()
 
@@ -248,19 +253,46 @@ export function deleteRegion(id: number): void {
   db.prepare('DELETE FROM ocr_regions WHERE id = ?').run(id)
 }
 
-async function recognizeBox(pageId: number, box: Rect): Promise<{ text: string; vertical: boolean }> {
+const insidePage = (b: Rect): boolean => b.x >= -0.001 && b.y >= -0.001 && b.x + b.w <= 1.001 && b.y + b.h <= 1.001
+
+/** A box drawn from `pageId` that runs on into the other page of `spread`, clipped to the spread, in that page's coordinates. */
+export function spreadBox(pageId: number, box: Rect, spread: SpreadSource): { box: Rect; layout: Rect } | null {
+  const lay = spreadLayout(spread.pages.map((p) => ({ pageId: Number(p.id), aspect: p.aspect })), spread.seam)
+  const p = lay.parts.find((q) => q.pageId === pageId)
+  const l = pageRectToLayout(lay, pageId, box)
+  if (!p || !l) return null
+  const x0 = Math.max(0, l.x), y0 = Math.max(0, l.y), x1 = Math.min(1, l.x + l.w), y1 = Math.min(1, l.y + l.h)
+  if (x1 <= x0 || y1 <= y0) return null
+  const layout = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  const left = p.x - p.clipX0 * p.aspect
+  return { layout, box: { x: (x0 * lay.width - left) / p.aspect, y: y0 * lay.height - p.y, w: ((x1 - x0) * lay.width) / p.aspect, h: (y1 - y0) * lay.height } }
+}
+
+async function recognizeBox(pageId: number, box: Rect, spread?: SpreadSource | null): Promise<{ text: string; vertical: boolean }> {
   if (getSettings().ocrProvider === 'http') {
     throw new Error('Region re-recognition uses local OCR. Install local OCR or edit the text manually.')
   }
-  return worker.run<{ text: string; vertical: boolean }>({ cmd: 'region', path: await pageFilePath(pageId), box: [box.x, box.y, box.w, box.h] })
+  if (insidePage(box)) return worker.run<{ text: string; vertical: boolean }>({ cmd: 'region', path: await pageFilePath(pageId), box: [box.x, box.y, box.w, box.h] })
+  // A box across both pages of a spread is read as one stitched image, so a word on the gutter isn't cut in two.
+  const sb = spread && spreadBox(pageId, box, spread)
+  if (!sb) throw new Error('This box runs past the page. Show both pages of the spread, then try again.')
+  const file = join(tmpDir, `region-${randomUUID()}.png`)
+  await writeFile(file, (await spreadCropImage(spread, sb.layout)).toPNG())
+  try {
+    return await worker.run<{ text: string; vertical: boolean }>({ cmd: 'region', path: file, box: [0, 0, 1, 1] })
+  } finally {
+    await rm(file, { force: true })
+  }
 }
 
 /** Adds a user-drawn region. If OCR is available it is recognised; otherwise it's created empty for manual typing. */
-export async function addManualRegion(pageId: number, box: Rect, text?: string): Promise<OcrRegion> {
+export async function addManualRegion(pageId: number, box: Rect, text?: string, spread?: SpreadSource | null): Promise<OcrRegion> {
+  // Stays in this page's coordinates; past its edge only when it runs on into the other page of a spread.
+  box = insidePage(box) ? box : (spread && spreadBox(pageId, box, spread)?.box) || clipToPage(box)
   let recognized = { text: text ?? '', vertical: box.h > box.w }
   let model = 'manual'
   if (text == null) {
-    recognized = await recognizeBox(pageId, box)
+    recognized = await recognizeBox(pageId, box, spread)
     model = 'manga-ocr-base (region)'
   }
   const order = (db.prepare('SELECT coalesce(max(reading_order), -1) + 1 AS n FROM ocr_regions WHERE page_id = ?').get(pageId) as { n: number }).n
@@ -270,9 +302,14 @@ export async function addManualRegion(pageId: number, box: Rect, text?: string):
   return getRegion(Number(r.lastInsertRowid))
 }
 
-export async function reprocessRegion(id: number): Promise<OcrRegion> {
+const clipToPage = (b: Rect): Rect => {
+  const x = Math.max(0, b.x), y = Math.max(0, b.y)
+  return { x, y, w: Math.max(0, Math.min(1, b.x + b.w) - x), h: Math.max(0, Math.min(1, b.y + b.h) - y) }
+}
+
+export async function reprocessRegion(id: number, spread?: SpreadSource | null): Promise<OcrRegion> {
   const reg = getRegion(id)
-  const r = await recognizeBox(reg.pageId, reg)
+  const r = await recognizeBox(reg.pageId, reg, spread)
   db.prepare('UPDATE ocr_regions SET text = ?, lines = ?, corrected_text = NULL, model = ? WHERE id = ?').run(
     r.text,
     JSON.stringify([{ text: r.text, coords: [] }]),
