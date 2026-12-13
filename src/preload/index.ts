@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 // The only bridge into the main process: named API calls and a fixed set of event channels.
-const EVENTS = ['ocr:state', 'ocr:page', 'ocr:log', 'ocr:consent', 'setup:progress'] as const
+const EVENTS = ['ocr:state', 'ocr:page', 'ocr:log', 'ocr:consent', 'setup:progress', 'window:shown'] as const
 
 contextBridge.exposeInMainWorld('junko', {
   invoke: (method: string, ...args: unknown[]) => ipcRenderer.invoke('api', method, args),

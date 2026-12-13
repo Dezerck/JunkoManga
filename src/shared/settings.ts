@@ -23,10 +23,25 @@ export const DEFAULT_SHORTCUTS = {
 
 export type ShortcutAction = keyof typeof DEFAULT_SHORTCUTS
 
+export const THEMES = {
+  dark: { label: 'Dark', bg: '#141416', light: false },
+  light: { label: 'Light', bg: '#f6f6f7', light: true },
+  oled: { label: 'OLED black', bg: '#000000', light: false },
+  paper: { label: 'Paper', bg: '#f5f0e6', light: true },
+  midnight: { label: 'Midnight', bg: '#0f1528', light: false }
+}
+export type Theme = keyof typeof THEMES
+
+/** A library background. An empty file means none (for Manga / Novels: use the Library one). */
+export const BG_DEFAULT = { file: '', dim: 35, blur: 0, fit: 'fill' as 'fill' | 'fit' | 'tile' }
+export type Background = typeof BG_DEFAULT
+export const COVERS_DEFAULT = { size: 150, gap: 20, layout: 'detailed' as 'detailed' | 'wall' }
+export type CoverStyle = typeof COVERS_DEFAULT
+
 export const DEFAULT_SETTINGS = {
   updateFolder: '',
   importFolder: '', // where Import folder / Import CBZ start browsing
-  theme: 'dark' as 'dark' | 'light' | 'oled',
+  theme: 'dark' as Theme,
   accent: '#8b7cf6',
   japaneseFont: '"Yu Gothic UI", "Yu Gothic", "Meiryo", "BIZ UDGothic", sans-serif',
   uiFontSize: 14,
@@ -86,6 +101,12 @@ export const DEFAULT_SETTINGS = {
   sidebarLeftWidth: 232,
   librarySection: 'manga' as 'manga' | 'novels', // last-used Library section
   novelFontSize: 18,
+  mangaCovers: COVERS_DEFAULT,
+  novelCovers: COVERS_DEFAULT,
+  sidebarMode: 'full' as 'full' | 'compact' | 'icons',
+  libraryExpanded: false, // Library › Manga / Novels submenu open
+  backgrounds: { library: BG_DEFAULT, manga: BG_DEFAULT, novels: BG_DEFAULT },
+  motion: 'animated' as 'instant' | 'subtle' | 'animated',
   sidebarRightWidth: 380,
   sidebarLeftOpen: true,
   sidebarRightOpen: true,
@@ -93,6 +114,9 @@ export const DEFAULT_SETTINGS = {
 }
 
 export type Settings = typeof DEFAULT_SETTINGS
+
+/** What Settings › Appearance › Reset restores. */
+export const APPEARANCE_KEYS = ['theme', 'accent', 'japaneseFont', 'uiFontSize', 'mangaCovers', 'novelCovers', 'sidebarMode', 'libraryExpanded', 'backgrounds', 'motion'] as const
 
 export const NOTE_FIELDS = [
   'Expression',

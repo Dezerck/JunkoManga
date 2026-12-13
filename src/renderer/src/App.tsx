@@ -3,7 +3,8 @@ import { BarChart3, Bookmark, BookOpen, BookText, ChevronRight, Clock, Layers, L
 import { api, on, thumbUrl } from './api'
 import { attempt, emitAction, keyCombo, useStore } from './store'
 import { cx, IconButton, Progress } from './ui'
-import { DEFAULT_SHORTCUTS, type ShortcutAction } from '../../shared/settings'
+import { DEFAULT_SHORTCUTS, THEMES, type ShortcutAction } from '../../shared/settings'
+import { LibraryBackdrop, sectionBackground } from './components/Backdrop'
 import type { OcrQueueState } from '../../shared/types'
 import { Library, closeSeries, switchSection } from './views/Library'
 import { ContinueReading } from './views/ContinueReading'
@@ -32,50 +33,70 @@ const NAV = [
   { id: 'settings', label: 'Settings', icon: SettingsIcon }
 ] as const
 
-/** Library with its Manga / Novels sections. The label opens the last-used section; the chevron only folds. */
+/** A sidebar entry in the current sidebar mode. In Icons only, the label becomes its accessible name and tooltip. */
+function NavButton({ icon: Icon, label, active, nested, onClick, grow }: { icon: typeof LibraryIcon; label: string; active: boolean; nested?: boolean; onClick: () => void; grow?: boolean }) {
+  const mode = useStore((s) => s.settings.sidebarMode)
+  const icons = mode === 'icons'
+  return (
+    <button
+      onClick={onClick}
+      aria-current={active}
+      aria-label={icons ? label : undefined}
+      title={icons ? label : undefined}
+      className={cx(
+        'flex items-center rounded-md transition-colors',
+        icons ? cx('mx-auto justify-center', nested ? 'h-8 w-8' : 'h-9 w-9') : cx('gap-2.5 px-2.5', mode === 'compact' ? 'py-1 text-[12px]' : 'py-1.5 text-[13px]'),
+        !icons && (grow ? 'min-w-0 flex-1' : nested ? 'ml-7 mr-2 w-[calc(100%-2.25rem)]' : 'mx-2 w-[calc(100%-1rem)]'),
+        active ? 'bg-accent/15 text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg'
+      )}
+    >
+      <Icon size={icons ? (nested ? 15 : 17) : mode === 'compact' ? 14 : 15} />
+      {!icons && label}
+    </button>
+  )
+}
+
+/** Library with its Manga / Novels sections. The label opens the last-used section; the chevron only folds (and stays as left). */
 function LibraryNav() {
   const view = useStore((s) => s.view)
   const section = useStore((s) => s.settings.librarySection)
-  const [open, setOpen] = useState(false)
+  const open = useStore((s) => s.settings.libraryExpanded)
+  const icons = useStore((s) => s.settings.sidebarMode === 'icons')
   const here = view === 'library' || view === 'novel'
-  const item = 'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors'
-  const idle = 'text-muted hover:bg-hover/60 hover:text-fg'
+  const openLibrary = (): void => (view === 'library' && section === 'manga' ? closeSeries() : view === 'library' ? undefined : useStore.getState().go('library'))
+  const chevron = (
+    <IconButton
+      label={open ? 'Hide Manga and Novels' : 'Show Manga and Novels'}
+      aria-expanded={open}
+      aria-controls="library-sections"
+      className={icons ? 'mx-auto h-5 w-9' : 'h-7 w-7'}
+      onClick={() => void useStore.getState().updateSettings({ libraryExpanded: !open })}
+    >
+      <ChevronRight size={icons ? 12 : 14} className={cx('transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-90')} />
+    </IconButton>
+  )
   return (
     <div>
-      <div className={cx('mx-2 flex items-center rounded-md', here && !open ? 'bg-hover text-fg' : here ? 'text-fg' : '')}>
-        <button
-          onClick={() => (view === 'library' && section === 'manga' ? closeSeries() : view === 'library' ? undefined : useStore.getState().go('library'))}
-          aria-current={here && !open}
-          className={cx('min-w-0 flex-1', item, here ? 'text-fg' : idle)}
-        >
-          <LibraryIcon size={15} /> Library
-        </button>
-        <IconButton
-          label={open ? 'Hide Manga and Novels' : 'Show Manga and Novels'}
-          aria-expanded={open}
-          aria-controls="library-sections"
-          className="h-7 w-7"
-          onClick={() => setOpen(!open)}
-        >
-          <ChevronRight size={14} className={cx('transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-90')} />
-        </IconButton>
-      </div>
+      {icons ? (
+        <div className="flex flex-col">
+          <NavButton icon={LibraryIcon} label="Library" active={here && !open} onClick={openLibrary} />
+          {chevron}
+        </div>
+      ) : (
+        <div className="mx-2 flex items-center">
+          <NavButton icon={LibraryIcon} label="Library" active={here && !open} onClick={openLibrary} grow />
+          {chevron}
+        </div>
+      )}
       {open && (
-        <div id="library-sections" role="group" aria-label="Library sections" className="mt-0.5 space-y-0.5">
+        <div id="library-sections" role="group" aria-label="Library sections" className={cx('mt-0.5 space-y-0.5', icons && 'mx-auto w-10 border-l-2 border-line pl-0.5')}>
           {(
             [
               ['manga', 'Manga', BookOpen],
               ['novels', 'Novels', BookText]
             ] as const
           ).map(([id, label, Icon]) => (
-            <button
-              key={id}
-              onClick={() => switchSection(id)}
-              aria-current={here && section === id}
-              className={cx('ml-7 mr-2 flex w-[calc(100%-2.25rem)]', item, here && section === id ? 'bg-hover text-fg' : idle)}
-            >
-              <Icon size={14} /> {label}
-            </button>
+            <NavButton key={id} icon={Icon} label={label} nested active={here && section === id} onClick={() => switchSection(id)} />
           ))}
         </div>
       )}
@@ -186,12 +207,13 @@ export function App() {
   useEffect(() => {
     const root = document.documentElement
     root.dataset.theme = settings.theme
+    root.dataset.motion = settings.motion
     root.style.setProperty('--accent', settings.accent)
     root.style.setProperty('--jp-font', settings.japaneseFont)
     root.style.setProperty('--ui-size', `${settings.uiFontSize}px`)
     const cs = getComputedStyle(root)
-    void api('window.titleBar', cs.getPropertyValue('--bg').trim() || '#141416', settings.theme === 'light' ? '#333333' : '#cccccc').catch(() => {})
-  }, [settings.theme, settings.accent, settings.japaneseFont, settings.uiFontSize])
+    void api('window.titleBar', cs.getPropertyValue('--bg').trim() || '#141416', THEMES[settings.theme]?.light ? '#333333' : '#cccccc').catch(() => {})
+  }, [settings.theme, settings.accent, settings.japaneseFont, settings.uiFontSize, settings.motion])
 
   // Global keyboard shortcuts (ignored while typing in a field).
   useEffect(() => {
@@ -305,34 +327,27 @@ export function App() {
       <div className="flex min-h-0 flex-1">
         {showLeft && (
           <>
-            <nav className="flex shrink-0 flex-col border-r border-line bg-raised/40" style={{ width: settings.sidebarLeftWidth }} aria-label="Main">
-              <div className="flex-1 overflow-auto py-2">
+            <nav className="flex shrink-0 flex-col border-r border-line bg-raised/40" style={{ width: settings.sidebarMode === 'icons' ? 56 : settings.sidebarLeftWidth }} aria-label="Main">
+              <div className={cx('flex-1 overflow-auto py-2', settings.sidebarMode !== 'full' && 'space-y-px')}>
                 {NAV.map((n) =>
                   n.id === 'library' ? (
                     <LibraryNav key={n.id} />
                   ) : (
-                    <button
-                      key={n.id}
-                      onClick={() => st.go(n.id)}
-                      aria-current={view === n.id}
-                      className={cx(
-                        'mx-2 flex w-[calc(100%-1rem)] items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',
-                        view === n.id ? 'bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg'
-                      )}
-                    >
-                      <n.icon size={15} /> {n.label}
-                    </button>
+                    <NavButton key={n.id} icon={n.icon} label={n.label} active={view === n.id} onClick={() => st.go(n.id)} />
                   )
                 )}
-                {view === 'reader' && <ReadingSidebarInfo />}
+                {view === 'reader' && settings.sidebarMode !== 'icons' && <ReadingSidebarInfo />}
               </div>
-              <OcrStatus s={st.ocr} />
+              {settings.sidebarMode !== 'icons' && <OcrStatus s={st.ocr} />}
             </nav>
-            <Resizer side="left" onResize={(w) => useStore.setState((s) => ({ settings: { ...s.settings, sidebarLeftWidth: w } }))} />
+            {settings.sidebarMode !== 'icons' && <Resizer side="left" onResize={(w) => useStore.setState((s) => ({ settings: { ...s.settings, sidebarLeftWidth: w } }))} />}
           </>
         )}
         <main className="relative min-w-0 flex-1" onPointerUp={() => void api('settings.set', { sidebarLeftWidth: useStore.getState().settings.sidebarLeftWidth, sidebarRightWidth: useStore.getState().settings.sidebarRightWidth })}>
-          {main}
+          {view === 'library' && <LibraryBackdrop />}
+          <div className="relative h-full" data-has-bg={view === 'library' && sectionBackground(settings.backgrounds, settings.librarySection) ? '' : undefined}>
+            {main}
+          </div>
         </main>
         {showRight && (
           <>

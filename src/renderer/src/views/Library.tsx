@@ -5,6 +5,7 @@ import { api, mediaUrl, thumbUrl } from '../api'
 import { attempt, onAction, useStore } from '../store'
 import { Badge, Button, cx, Dialog, Empty, Field, IconButton, Input, Progress, Select } from '../ui'
 import type { Novel, Series, Volume } from '../../../shared/types'
+import type { CoverStyle } from '../../../shared/settings'
 import { importNovelFile, importNovelUrl, NOVEL_FILTERS } from '../novel/import'
 
 function useLibrary(): { series: Series[]; reload: () => void } {
@@ -60,8 +61,8 @@ const clearNames = (): void => {
 }
 type Ends = { card: ParentNode | null; screen: ParentNode | null }
 /** Names the shared elements: cover and title inside `card`, header and body of `screen`. */
-function tag({ card, screen }: Ends): void {
-  for (const k of ['cover', 'title', 'head', 'body']) {
+function tag({ card, screen }: Ends, subtle: boolean): void {
+  for (const k of subtle ? ['head', 'body'] : ['cover', 'title', 'head', 'body']) {
     const el = (k === 'cover' || k === 'title' ? card : screen)?.querySelector(`[data-vt="${k}"]`)
     if (el instanceof HTMLElement) {
       el.style.viewTransitionName = `vt-${k}`
@@ -70,22 +71,26 @@ function tag({ card, screen }: Ends): void {
   }
 }
 function navigate(dir: 'forward' | 'back', update: () => void, from: () => Ends, to: () => Ends, kind: 'series' | 'section' = 'series'): void {
-  if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return update()
+  // Instant, or reduced motion: switch at once. Subtle: header and content fade and slide. Animated: the full morph.
+  const motion = useStore.getState().settings.motion
+  if (motion === 'instant' || !document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return update()
   const gen = ++vtGen
   clearNames() // an interrupted transition may have left names behind
-  tag(from())
+  tag(from(), motion === 'subtle')
   document.documentElement.dataset.vt = dir
   document.documentElement.dataset.vtKind = kind
+  document.documentElement.dataset.vtMotion = motion
   const t = document.startViewTransition(() => {
     clearNames()
     flushSync(update)
-    tag(to())
+    tag(to(), motion === 'subtle')
   })
   const done = (): void => {
     if (gen !== vtGen) return // a newer transition took over; it cleans up after itself
     clearNames()
     delete document.documentElement.dataset.vt
     delete document.documentElement.dataset.vtKind
+    delete document.documentElement.dataset.vtMotion
   }
   t.finished.then(done, done)
 }
@@ -99,6 +104,8 @@ export async function openSeries(id: number, card?: HTMLElement | null): Promise
   const detail = (): Ends => ({ card: document.querySelector('[data-series-detail]'), screen: document.querySelector('[data-series-detail]') })
   navigate('forward', () => useStore.setState({ seriesId: id }), () => ({ card: card ?? null, screen: card?.closest('[data-library]') ?? null }), detail)
 }
+
+export const gridStyle = (c: CoverStyle): React.CSSProperties => ({ gridTemplateColumns: `repeat(auto-fill, minmax(${c.size}px, 1fr))`, gap: c.gap })
 
 // ── Manga ⇄ Novels ───────────────────────────────────────────────────────────────────────────────────────────
 // The same transition: the section heading morphs, the header slides in from the side it comes from, and the
@@ -122,12 +129,12 @@ export function switchSection(to: Section): void {
   ++navSeq // a series still loading must not open over the other section
   const screen = (): Ends => {
     const el = document.querySelector('[data-library-section]')
-    return { card: el, screen: el }
+    return { card: el?.querySelector('[data-vt="head"]') ?? null, screen: el } // only the heading is shared, not a cover
   }
   const scroller = document.querySelector('[data-library-section] [data-library-scroll]')
   if (scroller && !st.seriesId) sectionScroll[from] = scroller.scrollTop
   if (from === 'manga' && !st.seriesId) libraryScroll = sectionScroll.manga
-  riseUntil = performance.now() + 900
+  if (st.settings.motion === 'animated') riseUntil = performance.now() + 900
   navigate(to === 'novels' ? 'forward' : 'back', () => set(), screen, screen, 'section')
 }
 
@@ -145,6 +152,7 @@ function NovelsView() {
   const [linkOpen, setLinkOpen] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const importFolder = useStore((s) => s.settings.importFolder)
+  const covers = useStore((s) => s.settings.novelCovers)
   const load = useCallback(() => void api('novels.list').then(setNovels), [])
   useEffect(() => {
     load()
@@ -189,15 +197,15 @@ function NovelsView() {
             </Empty>
           </div>
         ) : (
-          <div className="grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
+          <div className="grid" style={gridStyle(covers)}>
             {novels?.map((n, i) => (
               <div key={n.id} className={cx('group relative', rising && 'vt-rise')} style={rising ? ({ '--i': i } as React.CSSProperties) : undefined} data-novel-card={n.id}>
-                <button onClick={() => useStore.setState({ view: 'novel', novelId: n.id, focusMode: false })} className="block w-full text-left" aria-label={`Read ${n.title}`}>
+                <button onClick={() => useStore.setState({ view: 'novel', novelId: n.id, focusMode: false })} className="block w-full text-left" aria-label={`Read ${n.title}`} title={covers.layout === 'wall' ? n.title : undefined}>
                   <div className="relative aspect-[7/10] overflow-hidden rounded-lg border border-line bg-sunken shadow-sm transition-transform group-hover:-translate-y-0.5">
                     {n.cover ? (
                       <img src={mediaUrl(n.cover)} loading="lazy" alt="" className="h-full w-full object-cover" />
                     ) : (
-                      <div className="jp flex h-full flex-col justify-between p-3">
+                      <div className="jp flex h-full flex-col justify-between p-3 pt-9">
                         <div className="line-clamp-5 text-sm font-semibold leading-snug">{n.title}</div>
                         <div className="text-[11px] text-muted">{n.author}</div>
                       </div>
@@ -206,10 +214,15 @@ function NovelsView() {
                       <Badge>{n.source}</Badge>
                     </span>
                   </div>
-                  <div className="jp mt-2 truncate text-[13px] font-medium">{n.title}</div>
-                  <div className="text-[11px] text-muted">
-                    {n.lastReadAt ? `Chapter ${n.chapterIdx + 1} of ${n.chapterCount}` : `${n.chapterCount} chapter${n.chapterCount === 1 ? '' : 's'}`}
-                  </div>
+                  {covers.layout === 'detailed' && (
+                    <div className="card-label mt-2">
+                      <div className="jp truncate text-[13px] font-medium">{n.title}</div>
+                      <div className="mb-1 text-[11px] text-muted">
+                        {n.lastReadAt ? `Chapter ${n.chapterIdx + 1} of ${n.chapterCount}` : `${n.chapterCount} chapter${n.chapterCount === 1 ? '' : 's'}`}
+                      </div>
+                      <Progress value={n.lastReadAt ? (n.chapterIdx + n.position) / n.chapterCount : 0} />
+                    </div>
+                  )}
                 </button>
                 <IconButton
                   label={`Remove ${n.title}`}
@@ -297,6 +310,7 @@ export function Library({ onImport }: { onImport?: (p: string, series?: string) 
   const { series, reload } = useLibrary()
   const seriesId = useStore((s) => s.seriesId)
   const section = useStore((s) => s.settings.librarySection)
+  const covers = useStore((s) => s.settings.mangaCovers)
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('all')
   const [collections, setCollections] = useState<{ id: number; name: string; seriesIds: number[] }[]>([])
@@ -375,7 +389,7 @@ export function Library({ onImport }: { onImport?: (p: string, series?: string) 
         </Empty>
       ) : (
         <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-5" data-library-scroll data-vt="body">
-          <div className="grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
+          <div className="grid" style={gridStyle(covers)}>
             {shown.map((s, i) => (
               <div key={s.id} className={cx('group', rising && 'vt-rise')} style={rising ? ({ '--i': i } as React.CSSProperties) : undefined} data-series-card={s.id}>
                 <button
@@ -384,20 +398,26 @@ export function Library({ onImport }: { onImport?: (p: string, series?: string) 
                   onFocus={() => prefetchSeries(s.id)}
                   className="block w-full text-left"
                   aria-label={`Open ${s.title}`}
+                  title={covers.layout === 'wall' ? s.title : undefined}
                 >
                   <div data-vt="cover" className="relative aspect-[7/10] overflow-hidden rounded-lg border border-line bg-sunken shadow-sm transition-transform group-hover:-translate-y-0.5">
                     <Cover pageId={s.coverPageId} custom={s.customCover} />
                     {s.favorite && <Star size={14} className="absolute right-2 top-2 fill-warn text-warn drop-shadow" />}
                   </div>
-                  <div className="jp mt-2 truncate text-[13px] font-medium">
-                    <span data-vt="title">{s.title}</span>
-                  </div>
-                  <div className="text-[11px] text-muted">
-                    {s.volumeCount} vol · {s.pageCount ? Math.round((s.pagesRead / s.pageCount) * 100) : 0}% read
-                  </div>
+                  {covers.layout === 'detailed' && (
+                    <div className="card-label mt-2">
+                      <div className="jp truncate text-[13px] font-medium">
+                        <span data-vt="title">{s.title}</span>
+                      </div>
+                      <div className="mb-1 text-[11px] text-muted">
+                        {s.volumeCount} vol · {s.pageCount ? Math.round((s.pagesRead / s.pageCount) * 100) : 0}% read
+                      </div>
+                      <Progress value={s.pageCount ? s.pagesRead / s.pageCount : 0} />
+                    </div>
+                  )}
                 </button>
-                {s.lastVolumeId && (
-                  <button className="mt-1 text-[11px] text-accent hover:underline" onClick={() => useStore.getState().openReader(s.lastVolumeId!)}>
+                {covers.layout === 'detailed' && s.lastVolumeId && (
+                  <button className="card-label mt-1 text-[11px] text-accent hover:underline" onClick={() => useStore.getState().openReader(s.lastVolumeId!)}>
                     Continue reading
                   </button>
                 )}
@@ -419,6 +439,7 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
   useEffect(loadVols, [loadVols])
   useEffect(() => onAction((a) => a === 'dismiss' && !useStore.getState().dialog && !edit && !editVol && closeSeries()), [edit, editVol])
   const openReader = useStore((s) => s.openReader)
+  const covers = useStore((s) => s.settings.mangaCovers)
   if (!series) return null
   const back = closeSeries
   // The volume whose cover the series card shows takes part in the cover morph; the others rise in.
@@ -460,7 +481,7 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-5" data-vt="body">
-        <div className="grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))' }}>
+        <div className="grid" style={gridStyle(covers)}>
           {vols.map((v) => (
             <div key={v.id} className={cx('group', v !== target && 'vt-rise')} style={v !== target ? ({ '--i': rise++ } as React.CSSProperties) : undefined}>
               <button disabled={v.missing} onClick={() => openReader(v.id)} className="block w-full text-left" aria-label={`Read volume ${v.number ?? v.title}`}>
@@ -473,7 +494,8 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
                   )}
                 </div>
               </button>
-              <div className="mt-2 flex items-center justify-between">
+              <div className="card-label mt-2">
+              <div className="flex items-center justify-between">
                 <span className="text-[13px] font-medium">Vol. {v.number ?? '—'}</span>
                 <IconButton label="Edit volume" className="h-6 w-6 opacity-0 group-hover:opacity-100" onClick={() => setEditVol(v)}>
                   <Pencil size={12} />
@@ -496,6 +518,7 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
                 ) : (
                   `${v.progressIdx + 1} / ${v.pageCount} pages`
                 )}
+              </div>
               </div>
             </div>
           ))}

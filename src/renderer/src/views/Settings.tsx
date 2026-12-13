@@ -4,7 +4,8 @@ import { api } from '../api'
 import { attempt, keyCombo, useStore } from '../store'
 import { Button, cx, Dialog, Field, Input, Kbd, Select } from '../ui'
 import { DictInstaller, OcrInstaller } from '../components/SetupWizard'
-import { DEFAULT_SETTINGS, DEFAULT_SHORTCUTS, type Settings, type ShortcutAction } from '../../../shared/settings'
+import { AppearanceSettings } from '../components/AppearanceSettings'
+import { DEFAULT_SHORTCUTS, type Settings, type ShortcutAction } from '../../../shared/settings'
 import type { SetupStatus, VocabBook } from '../../../shared/types'
 
 type Section = 'appearance' | 'reading' | 'ocr' | 'dictionary' | 'ai' | 'anki' | 'shortcuts' | 'data' | 'updates'
@@ -111,42 +112,7 @@ export function SettingsView() {
       </nav>
       <div className="min-w-0 flex-1 overflow-auto">
         <div className="mx-auto max-w-3xl space-y-4 p-6">
-          {section === 'appearance' && (
-            <Card title="Appearance">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Theme">
-                  <Select className="w-full" value={s.theme} onChange={(e) => set({ theme: e.target.value as Settings['theme'] })}>
-                    <option value="dark">Dark</option>
-                    <option value="oled">OLED black</option>
-                    <option value="light">Light</option>
-                  </Select>
-                </Field>
-                <Field label="Accent colour">
-                  <div className="flex gap-2">
-                    <input type="color" aria-label="Accent colour" value={s.accent} onChange={(e) => set({ accent: e.target.value })} className="h-8 w-12 rounded border border-line bg-transparent" />
-                    <Button size="sm" variant="ghost" onClick={() => set({ accent: DEFAULT_SETTINGS.accent })}>
-                      Default
-                    </Button>
-                  </div>
-                </Field>
-                <Field label="Japanese font" hint="CSS font list; the first installed font is used">
-                  <Select className="w-full" value={s.japaneseFont} onChange={(e) => set({ japaneseFont: e.target.value })}>
-                    <option value={DEFAULT_SETTINGS.japaneseFont}>Yu Gothic (default)</option>
-                    <option value={'"BIZ UDGothic", "Yu Gothic UI", sans-serif'}>BIZ UDGothic</option>
-                    <option value={'"Meiryo", "Yu Gothic UI", sans-serif'}>Meiryo</option>
-                    <option value={'"Yu Mincho", "BIZ UDMincho", serif'}>Yu Mincho (serif)</option>
-                    <option value={'"Noto Sans JP", "Yu Gothic UI", sans-serif'}>Noto Sans JP (if installed)</option>
-                  </Select>
-                </Field>
-                <Field label={`Interface text size: ${s.uiFontSize}px`}>
-                  <input type="range" min={12} max={18} value={s.uiFontSize} onChange={(e) => set({ uiFontSize: Number(e.target.value) })} className="w-full" />
-                </Field>
-              </div>
-              <div className="jp rounded-md bg-sunken p-3 text-lg" style={{ fontFamily: s.japaneseFont }}>
-                嘘喰い — 賭けに勝つのは誰だ。ひらがな・カタカナ・漢字
-              </div>
-            </Card>
-          )}
+          {section === 'appearance' && <AppearanceSettings />}
 
           {section === 'reading' && (
             <Card title="Reading">

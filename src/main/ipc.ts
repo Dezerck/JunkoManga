@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'node:child_process'
-import { existsSync, rmSync, readdirSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, rmSync, readdirSync, statSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { downloadGithubRelease, readRelease, stageRelease } from './updates'
 import * as lib from './library'
@@ -18,7 +19,7 @@ import { getSettings, setSettings, setSecret, hasSecret } from './settings'
 import { saveCrop, saveSpreadCrop } from './images'
 import * as spreads from './spreads'
 import type { SpreadAction, SpreadSource } from '../shared/spread'
-import { dataDir, thumbDir, tmpDir } from './db'
+import { dataDir, mediaDir, thumbDir, tmpDir } from './db'
 import { learnReadings } from './readings'
 import * as novels from './novels'
 import { modelFields, ensureModel } from './anki'
@@ -121,6 +122,19 @@ export const handlers = {
   'library.scan': (path: string) => lib.scan(path),
   'library.commit': (choices: lib.ImportChoice[]) => lib.commitImport(choices),
   'library.series': () => lib.listSeries(),
+  // Library backgrounds are copied into app data, so they keep working if the original moves.
+  'appearance.addBackground': (file: string) => {
+    const ext = /\.(gif|png|jpe?g|webp)$/i.exec(file)?.[0].toLowerCase()
+    if (!ext) throw new Error('Choose a GIF, PNG, JPEG or WebP image.')
+    if (statSync(file).size > 64 * 1024 * 1024) throw new Error('That image is over 64 MB; choose a smaller one.')
+    const rel = `backgrounds/${randomUUID()}${ext}`
+    mkdirSync(join(mediaDir, 'backgrounds'), { recursive: true })
+    copyFileSync(file, join(mediaDir, rel))
+    return rel
+  },
+  'appearance.removeBackground': (rel: string) => {
+    if (/^backgrounds\/[\w-]+\.(gif|png|jpe?g|webp)$/.test(rel)) rmSync(join(mediaDir, rel), { force: true })
+  },
   'novels.read': (file: string) => novels.readNovelFile(file),
   'novels.fetch': (url: string) => novels.fetchPage(url),
   'novels.create': (n: novels.NewNovel) => novels.createNovel(n),
