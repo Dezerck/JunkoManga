@@ -15,5 +15,21 @@ for (const f of files) if (!existsSync(f)) throw new Error(`Missing ${f}`)
 const changed = execFileSync('git', ['status', '--porcelain', '--', 'package.json', 'package-lock.json'], { cwd: root, encoding: 'utf8' }).trim()
 if (changed) run('git', ['commit', '-m', `Release ${version}`, '--', 'package.json', 'package-lock.json'])
 run('git', ['push', 'origin', 'HEAD:master'])
-run('gh', ['release', 'create', `v${version}`, ...files, '--target', 'master', '--title', `JunkoManga ${version}`, '--notes', `Windows installer: JunkoManga-Setup-${version}.exe. Installed copies update from Settings › Updates.`])
+// A draft is invisible to installed copies, so they never see a release with files missing; it is made public last.
+const tag = `v${version}`
+const exists = (() => { try { execFileSync('gh', ['release', 'view', tag], { cwd: root, stdio: 'ignore' }); return true } catch { return false } })()
+if (!exists) run('gh', ['release', 'create', tag, '--draft', '--target', 'master', '--title', `JunkoManga ${version}`, '--notes', `Windows installer: JunkoManga-Setup-${version}.exe. Installed copies update from Settings › Updates.`])
+for (const f of files) {
+  // Large uploads sometimes time out on GitHub's side; --clobber replaces a partial one.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      run('gh', ['release', 'upload', tag, f, '--clobber'])
+      break
+    } catch (e) {
+      if (attempt === 3) throw e
+      console.log(`Upload failed, retrying (${attempt}/3)…`)
+    }
+  }
+}
+run('gh', ['release', 'edit', tag, '--draft=false', '--latest'])
 console.log(`Published JunkoManga ${version} to GitHub Releases.`)
