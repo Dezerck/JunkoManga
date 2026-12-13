@@ -164,7 +164,11 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
   const importFolder = useStore((s) => s.settings.importFolder)
   const covers = useStore((s) => s.settings.novelCovers)
   const openSeries = useStore((s) => s.novelSeries)
-  const load = useCallback(() => void api('novels.list').then(setNovels), [])
+  const [collections, setCollections] = useState<Collection[]>([])
+  const load = useCallback(() => {
+    void api('novels.list').then(setNovels)
+    void api('library.collections').then(setCollections)
+  }, [])
   useEffect(() => {
     load()
     window.addEventListener('junko:novels-changed', load)
@@ -176,7 +180,7 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
     el.scrollTop = sectionScroll.novels
   }, [novels !== null, openSeries])
   const rising = sectionRising()
-  const shown = useMemo(() => shelfItems(novels ?? [], query), [novels, query])
+  const shown = useMemo(() => shelfItems(novels ?? [], query, collections), [novels, query, collections])
   // Volumes of one series share a single card, placed where its first matching volume sorts.
   const entries = useMemo(() => {
     const out: (Novel | { series: string; items: Novel[] })[] = []
@@ -208,14 +212,25 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
     load()
   }
   const read = (n: Novel): void => useStore.setState({ view: 'novel', novelId: n.id, focusMode: false })
+  // Rename or merge: the open page follows the new name in the same render as the list, so it never sees an empty series.
+  const renameSeries = async (from: string, to: string, message: string): Promise<boolean> => {
+    if (!(await attempt(() => api('novels.renameSeries', from, to).then(() => true), message))) return false
+    flushSync(() => {
+      setNovels((list) => list && list.map((n) => (n.series === from ? { ...n, series: to } : n)))
+      useStore.setState({ novelSeries: to })
+    })
+    load()
+    return true
+  }
 
   if (openSeries && novels) {
     const vols = novels.filter((n) => n.series === openSeries).sort((x, y) => (x.volume ?? 1e9) - (y.volume ?? 1e9) || x.title.localeCompare(y.title, 'ja'))
-    return <NovelSeries name={openSeries} vols={vols} read={read} remove={remove} />
+    const others = [...new Set(novels.map((n) => n.series).filter((x): x is string => !!x && x !== openSeries))].sort((a, b) => a.localeCompare(b, 'ja'))
+    return <NovelSeries name={openSeries} vols={vols} others={others} collections={collections} reload={load} rename={renameSeries} read={read} remove={remove} />
   }
   return (
     <div className="library-screen" data-library-section="novels">
-      <ShelfHeader section="novels" summary={novels ? `${count(novels.length, 'novel')} · ${count(novels.reduce((sum, n) => sum + n.chapterCount, 0), 'chapter')}` : ''} query={query} onChange={setQuery}>
+      <ShelfHeader section="novels" summary={novels ? `${count(novels.length, 'novel')} · ${count(novels.reduce((sum, n) => sum + n.chapterCount, 0), 'chapter')}` : ''} query={query} onChange={setQuery} collections={collections}>
         {busy && (
           <span className="flex items-center gap-1.5 text-xs text-muted" role="status">
             <Loader2 size={13} className="animate-spin" /> {busy}
@@ -247,7 +262,7 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
                 const vols = [...e.items].sort((x, y) => (x.volume ?? 1e9) - (y.volume ?? 1e9))
                 const last = [...e.items].sort((x, y) => (y.lastReadAt ?? 0) - (x.lastReadAt ?? 0))[0]
                 const progress = e.items.reduce((sum, n) => sum + fraction(n), 0) / e.items.length
-                const cover = vols.find((n) => n.cover)?.cover
+                const cover = vols[0].seriesCover ?? vols.find((n) => n.cover)?.cover
                 const open = (): void => useStore.setState({ novelSeries: e.series })
                 return (
                   <div key={'s:' + e.series} className={cx('book group', rising && 'vt-rise')} style={style} data-novel-series={e.series}>
@@ -287,18 +302,11 @@ function NovelCard({ n, style, rising, detailed, read, remove, label }: { n: Nov
 }
 
 /** A novel series: its volumes in order, like a manga series page. */
-function NovelSeries({ name, vols, read, remove }: { name: string; vols: Novel[]; read: (n: Novel) => void; remove: (items: Novel[], name: string) => Promise<void> }) {
+function NovelSeries({ name, vols, others, collections, reload, rename, read, remove }: { name: string; vols: Novel[]; others: string[]; collections: Collection[]; reload: () => void; rename: (from: string, to: string, message: string) => Promise<boolean>; read: (n: Novel) => void; remove: (items: Novel[], name: string) => Promise<void> }) {
   const covers = useStore((s) => s.settings.novelCovers)
+  const [editing, setEditing] = useState(false)
   const back = (): void => useStore.setState({ novelSeries: null })
   const last = [...vols].sort((x, y) => (y.lastReadAt ?? 0) - (x.lastReadAt ?? 0))[0]
-  const rename = async (): Promise<void> => {
-    const to = prompt('Series name', name)?.trim()
-    if (!to || to === name) return
-    if (await attempt(() => api('novels.renameSeries', name, to))) {
-      useStore.setState({ novelSeries: to })
-      window.dispatchEvent(new Event('junko:novels-changed'))
-    }
-  }
   useEffect(() => {
     if (!vols.length) back() // every volume was removed
   }, [vols.length])
@@ -315,7 +323,7 @@ function NovelSeries({ name, vols, read, remove }: { name: string; vols: Novel[]
           <div className="jp text-xs text-muted">{[vols[0]?.author, count(vols.length, 'volume')].filter(Boolean).join(' · ')}</div>
         </div>
         <div className="flex-1" />
-        <IconButton label="Rename series" onClick={() => void rename()}>
+        <IconButton label="Edit series" onClick={() => setEditing(true)}>
           <Pencil size={14} />
         </IconButton>
         {last?.lastReadAt && (
@@ -330,6 +338,117 @@ function NovelSeries({ name, vols, read, remove }: { name: string; vols: Novel[]
             <NovelCard key={n.id} n={n} detailed={covers.layout === 'detailed'} read={read} remove={remove} label={n.volume != null ? `Vol. ${n.volume}` : undefined} />
           ))}
         </Shelf>
+      </div>
+      <Dialog open={editing} onClose={() => setEditing(false)} title="Edit series">
+        {editing && <NovelSeriesEditor name={name} vols={vols} others={others} collections={collections} reload={reload} rename={rename} remove={remove} onDone={() => setEditing(false)} />}
+      </Dialog>
+    </div>
+  )
+}
+
+function NovelSeriesEditor({ name, vols, others, collections, reload, rename, remove, onDone }: { name: string; vols: Novel[]; others: string[]; collections: Collection[]; reload: () => void; rename: (from: string, to: string, message: string) => Promise<boolean>; remove: (items: Novel[], name: string) => Promise<void>; onDone: () => void }) {
+  const [title, setTitle] = useState(name)
+  const [author, setAuthor] = useState(vols[0]?.author ?? '')
+  const [mergeTarget, setMergeTarget] = useState('')
+  const [newCol, setNewCol] = useState('')
+  const [cols, setCols] = useState(collections)
+  const refreshCols = async (): Promise<void> => setCols(await api('library.collections'))
+  const custom = vols[0]?.seriesCover
+  const changed = (): void => {
+    window.dispatchEvent(new Event('junko:novels-changed'))
+    reload()
+  }
+  const renameTo = (to: string, message: string): Promise<boolean> => rename(name, to, message)
+  const save = async (): Promise<void> => {
+    const to = title.trim()
+    if (!to) return
+    if (to !== name && !(await renameTo(to, 'Saved'))) return
+    if (author.trim() !== (vols[0]?.author ?? '') && !(await attempt(() => api('novels.setSeriesAuthor', to, author.trim() || null).then(() => true), to === name ? 'Saved' : undefined))) return
+    changed()
+    onDone()
+  }
+  return (
+    <div className="space-y-4">
+      <Field label="Title">
+        <Input className="jp" value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void save()} />
+      </Field>
+      <Field label="Author">
+        <Input className="jp" value={author} onChange={(e) => setAuthor(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void save()} />
+      </Field>
+      {!!others.length && (
+        <Field label="Merge into existing series">
+          <div className="flex gap-2">
+            <Select aria-label="Destination series" className="jp" value={mergeTarget} onChange={(e) => setMergeTarget(e.target.value)}>
+              <option value="">Choose series…</option>
+              {others.map((o) => <option key={o} value={o}>{o}</option>)}
+            </Select>
+            <Button
+              disabled={!mergeTarget}
+              onClick={async () => {
+                if (!confirm(`Move all volumes from “${name}” into “${mergeTarget}”?`)) return
+                if (await renameTo(mergeTarget, 'Series merged')) changed(), onDone()
+              }}
+            >
+              Merge
+            </Button>
+          </div>
+        </Field>
+      )}
+      <div className="flex gap-2">
+        <Button
+          onClick={async () => {
+            const p = await api('dialog.openFile', [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp'] }])
+            if (p && (await attempt(() => api('novels.setSeriesCover', name, p).then(() => true), 'Cover updated'))) changed()
+          }}
+        >
+          <ImagePlus size={14} /> Custom cover…
+        </Button>
+        {custom && (
+          <Button variant="ghost" onClick={async () => (await attempt(() => api('novels.setSeriesCover', name, null).then(() => true), 'Cover reset')) && changed()}>
+            Reset cover
+          </Button>
+        )}
+      </div>
+      <Field label="Collections">
+        <div className="flex flex-wrap gap-2">
+          {cols.map((c) => (
+            <label key={c.id} className="flex items-center gap-1.5 rounded-md border border-line px-2 py-1 text-xs">
+              <input
+                type="checkbox"
+                checked={!!c.novelSeries?.includes(name)}
+                onChange={async (e) => {
+                  await attempt(() => api('novels.setSeriesCollection', c.id, name, e.target.checked))
+                  void refreshCols()
+                  changed()
+                }}
+              />
+              {c.name}
+            </label>
+          ))}
+          <form
+            className="flex gap-1"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              if (newCol.trim() && (await attempt(() => api('library.createCollection', newCol)))) {
+                setNewCol('')
+                void refreshCols()
+              }
+            }}
+          >
+            <Input className="h-7" style={{ width: 144 }} placeholder="New collection" value={newCol} onChange={(e) => setNewCol(e.target.value)} />
+            <Button size="sm" type="submit">
+              Add
+            </Button>
+          </form>
+        </div>
+      </Field>
+      <div className="flex justify-between pt-2">
+        <Button variant="danger" onClick={() => void remove(vols, name)}>
+          <Trash2 size={14} /> Remove from library
+        </Button>
+        <Button variant="primary" disabled={!title.trim()} onClick={() => void save()}>
+          Save
+        </Button>
       </div>
     </div>
   )

@@ -28,6 +28,7 @@ export interface Novel {
   lastReadAt: number | null
   series: string | null // set for volumes imported together from a folder
   volume: number | null
+  seriesCover: string | null // the series' custom cover, media-relative
 }
 
 export interface NovelBookmark {

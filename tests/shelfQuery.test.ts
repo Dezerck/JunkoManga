@@ -9,7 +9,7 @@ const first: Series = {
 const other = { ...first, id: 2, title: 'Book 2', favorite: false, pagesRead: 5, lastReadAt: 34 }
 const novel: Novel = {
   id: 1, title: 'Ｒｅ：ゼロ', author: '長月', source: 'web', cover: null, location: '',
-  chapterCount: 20, chapterIdx: 4, position: .5, lastReadAt: 14, series: null, volume: null
+  chapterCount: 20, chapterIdx: 4, position: .5, lastReadAt: 14, series: null, volume: null, seriesCover: null
 }
 
 describe('Library queries', () => {
@@ -40,5 +40,10 @@ describe('Library queries', () => {
     expect(fraction(novel)).toBe(.225)
     expect(fraction(unread)).toBe(0)
     expect(fraction({ ...first, pageCount: 0, pagesRead: 0 })).toBe(0)
+  })
+  it('filters novel series by collection, by name, without mixing up manga ids', () => {
+    const inSeries = { ...novel, id: 2, series: '戯言シリーズ' }
+    const collections = [{ id: 3, name: 'Study', seriesIds: [1], novelSeries: ['戯言シリーズ'] }]
+    expect(shelfItems([novel, inSeries], { ...initialQuery, filter: 'c:3' }, collections)).toEqual([inSeries])
   })
 })

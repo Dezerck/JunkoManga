@@ -84,6 +84,12 @@ const MIGRATIONS: string[] = [
   ALTER TABLE novels ADD COLUMN volume REAL;
   CREATE TABLE novel_bookmarks(id INTEGER PRIMARY KEY, novel_id INTEGER NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
     chapter_idx INTEGER NOT NULL, position REAL NOT NULL, snippet TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+  `,
+  // A novel series' custom cover, and novel series in collections (both keyed by the series name).
+  `
+  CREATE TABLE novel_series(name TEXT PRIMARY KEY, cover TEXT);
+  CREATE TABLE collection_novels(collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE, series TEXT NOT NULL,
+    PRIMARY KEY(collection_id, series));
   `
 ]
 

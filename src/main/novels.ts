@@ -3,7 +3,7 @@
 // extracts EPUB images into media/, and stores what the renderer sends back.
 import AdmZip from 'adm-zip'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join, posix } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -148,11 +148,11 @@ export function createNovel(n: NewNovel): number {
   })()
 }
 
-type NovelRow = { id: number; title: string; author: string | null; source: Novel['source']; location: string; cover: string | null; chapter_idx: number; position: number; last_read_at: number | null; series: string | null; volume: number | null; n: number }
-const toNovel = (r: NovelRow): Novel => ({ id: r.id, title: r.title, author: r.author, source: r.source, location: r.location, cover: r.cover, chapterCount: r.n, chapterIdx: r.chapter_idx, position: r.position, lastReadAt: r.last_read_at, series: r.series, volume: r.volume })
+type NovelRow = { id: number; title: string; author: string | null; source: Novel['source']; location: string; cover: string | null; chapter_idx: number; position: number; last_read_at: number | null; series: string | null; volume: number | null; series_cover: string | null; n: number }
+const toNovel = (r: NovelRow): Novel => ({ id: r.id, title: r.title, author: r.author, source: r.source, location: r.location, cover: r.cover, chapterCount: r.n, chapterIdx: r.chapter_idx, position: r.position, lastReadAt: r.last_read_at, series: r.series, volume: r.volume, seriesCover: r.series_cover })
 
 export function listNovels(): Novel[] {
-  return (db.prepare('SELECT n.*, (SELECT count(*) FROM novel_chapters c WHERE c.novel_id = n.id) AS n FROM novels n ORDER BY coalesce(n.last_read_at, n.created_at) DESC').all() as NovelRow[]).map(toNovel)
+  return (db.prepare('SELECT n.*, s.cover AS series_cover, (SELECT count(*) FROM novel_chapters c WHERE c.novel_id = n.id) AS n FROM novels n LEFT JOIN novel_series s ON s.name = n.series ORDER BY coalesce(n.last_read_at, n.created_at) DESC').all() as NovelRow[]).map(toNovel)
 }
 
 export function novelChapters(id: number): NovelChapterInfo[] {
@@ -187,9 +187,39 @@ export function setNovelSeries(id: number, series: string | null, volume?: numbe
   db.prepare('UPDATE novels SET series = ?, volume = coalesce(?, volume) WHERE id = ?').run(series?.trim() || null, volume ?? null, id)
 }
 
+/** Rename a series; naming it after another series merges the two (that series keeps its cover). */
 export function renameNovelSeries(from: string, to: string): void {
-  if (!to.trim()) throw new Error('A series needs a name.')
-  db.prepare('UPDATE novels SET series = ? WHERE series = ?').run(to.trim(), from)
+  to = to.trim()
+  if (!to) throw new Error('A series needs a name.')
+  if (to === from) return
+  db.transaction(() => {
+    db.prepare('UPDATE novels SET series = ? WHERE series = ?').run(to, from)
+    if (db.prepare('SELECT 1 FROM novel_series WHERE name = ?').get(to)) db.prepare('DELETE FROM novel_series WHERE name = ?').run(from)
+    else db.prepare('UPDATE novel_series SET name = ? WHERE name = ?').run(to, from)
+    db.prepare('INSERT OR IGNORE INTO collection_novels SELECT collection_id, ? FROM collection_novels WHERE series = ?').run(to, from)
+    db.prepare('DELETE FROM collection_novels WHERE series = ?').run(from)
+  })()
+}
+
+export function setNovelSeriesAuthor(series: string, author: string | null): void {
+  db.prepare('UPDATE novels SET author = ? WHERE series = ?').run(author?.trim() || null, series)
+}
+
+/** A custom cover for a series (copied into JunkoManga), or null to go back to the first volume's cover. */
+export function setNovelSeriesCover(series: string, imagePath: string | null): void {
+  let rel: string | null = null
+  if (imagePath) {
+    if (!/\.(jpe?g|png|webp)$/i.test(imagePath)) throw new Error('Choose a JPG, PNG or WebP image.')
+    rel = `covers/${randomUUID()}${extname(imagePath).toLowerCase()}`
+    mkdirSync(join(mediaDir, 'covers'), { recursive: true })
+    copyFileSync(imagePath, join(mediaDir, rel))
+  }
+  db.prepare('INSERT INTO novel_series(name, cover) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET cover = excluded.cover').run(series, rel)
+}
+
+export function setNovelSeriesCollection(collectionId: number, series: string, member: boolean): void {
+  if (member) db.prepare('INSERT OR IGNORE INTO collection_novels VALUES(?, ?)').run(collectionId, series)
+  else db.prepare('DELETE FROM collection_novels WHERE collection_id = ? AND series = ?').run(collectionId, series)
 }
 
 export function listNovelBookmarks(): NovelBookmark[] {
@@ -211,5 +241,8 @@ export function removeNovelBookmark(id: number): void {
 export function deleteNovel(id: number): void {
   const dir = (db.prepare('SELECT media_dir FROM novels WHERE id = ?').get(id) as { media_dir: string | null } | undefined)?.media_dir
   db.prepare('DELETE FROM novels WHERE id = ?').run(id)
+  // A series with no volumes left takes its cover setting and collection places with it.
+  db.prepare('DELETE FROM novel_series WHERE name NOT IN (SELECT series FROM novels WHERE series IS NOT NULL)').run()
+  db.prepare('DELETE FROM collection_novels WHERE series NOT IN (SELECT series FROM novels WHERE series IS NOT NULL)').run()
   if (dir && /^novels\/[\w-]+$/.test(dir)) rmSync(join(mediaDir, dir), { recursive: true, force: true })
 }

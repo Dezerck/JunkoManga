@@ -469,11 +469,12 @@ export function listBookmarks(volumeId?: number): Bookmark[] {
 }
 
 // Collections
-export function listCollections(): { id: number; name: string; seriesIds: number[] }[] {
+export function listCollections(): { id: number; name: string; seriesIds: number[]; novelSeries: string[] }[] {
   const cols = db.prepare('SELECT id, name FROM collections ORDER BY name').all() as { id: number; name: string }[]
   return cols.map((c) => ({
     ...c,
-    seriesIds: (db.prepare('SELECT series_id FROM collection_series WHERE collection_id = ?').all(c.id) as { series_id: number }[]).map((r) => r.series_id)
+    seriesIds: (db.prepare('SELECT series_id FROM collection_series WHERE collection_id = ?').all(c.id) as { series_id: number }[]).map((r) => r.series_id),
+    novelSeries: (db.prepare('SELECT series FROM collection_novels WHERE collection_id = ?').all(c.id) as { series: string }[]).map((r) => r.series)
   }))
 }
 export function createCollection(name: string): number {
