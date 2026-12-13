@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { BarChart3, Bookmark, BookOpen, Clock, Layers, Library as LibraryIcon, MessageSquareQuote, PanelLeft, PanelRight, Settings as SettingsIcon, Send } from 'lucide-react'
+import { BarChart3, Bookmark, BookOpen, BookText, ChevronRight, Clock, Layers, Library as LibraryIcon, MessageSquareQuote, PanelLeft, PanelRight, Settings as SettingsIcon, Send } from 'lucide-react'
 import { api, on, thumbUrl } from './api'
 import { emitAction, keyCombo, useStore } from './store'
 import { cx, IconButton, Progress } from './ui'
 import { DEFAULT_SHORTCUTS, type ShortcutAction } from '../../shared/settings'
 import type { OcrQueueState } from '../../shared/types'
-import { Library, closeSeries } from './views/Library'
+import { Library, closeSeries, switchSection } from './views/Library'
 import { ContinueReading } from './views/ContinueReading'
 import { Reader } from './views/Reader'
 import { VocabView } from './views/Vocab'
@@ -29,6 +29,57 @@ const NAV = [
   { id: 'stats', label: 'Statistics', icon: BarChart3 },
   { id: 'settings', label: 'Settings', icon: SettingsIcon }
 ] as const
+
+/** Library with its Manga / Novels sections. The label opens the last-used section; the chevron only folds. */
+function LibraryNav() {
+  const view = useStore((s) => s.view)
+  const section = useStore((s) => s.settings.librarySection)
+  const [open, setOpen] = useState(false)
+  const here = view === 'library'
+  const item = 'flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors'
+  const idle = 'text-muted hover:bg-hover/60 hover:text-fg'
+  return (
+    <div>
+      <div className={cx('mx-2 flex items-center rounded-md', here && !open ? 'bg-hover text-fg' : here ? 'text-fg' : '')}>
+        <button
+          onClick={() => (here && section === 'manga' ? closeSeries() : here ? undefined : useStore.getState().go('library'))}
+          aria-current={here && !open}
+          className={cx('min-w-0 flex-1', item, here ? 'text-fg' : idle)}
+        >
+          <LibraryIcon size={15} /> Library
+        </button>
+        <IconButton
+          label={open ? 'Hide Manga and Novels' : 'Show Manga and Novels'}
+          aria-expanded={open}
+          aria-controls="library-sections"
+          className="h-7 w-7"
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronRight size={14} className={cx('transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-90')} />
+        </IconButton>
+      </div>
+      {open && (
+        <div id="library-sections" role="group" aria-label="Library sections" className="mt-0.5 space-y-0.5">
+          {(
+            [
+              ['manga', 'Manga', BookOpen],
+              ['novels', 'Novels', BookText]
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              onClick={() => switchSection(id)}
+              aria-current={here && section === id}
+              className={cx('ml-7 mr-2 flex w-[calc(100%-2.25rem)]', item, here && section === id ? 'bg-hover text-fg' : idle)}
+            >
+              <Icon size={14} /> {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function Resizer({ side, onResize }: { side: 'left' | 'right'; onResize: (w: number) => void }) {
   return (
@@ -150,6 +201,8 @@ export function App() {
         return
       }
       if (useStore.getState().dialog && e.key !== 'Escape') return
+      // A control reached with the keyboard keeps Space/Enter; after a mouse click (no focus ring) they stay shortcuts.
+      if ((e.key === ' ' || e.key === 'Enter') && t.matches(':focus-visible') && t.closest('button, [role="button"], a[href]')) return
       const combo = keyCombo(e)
       const action = (Object.keys(map) as ShortcutAction[]).find((k) => map[k] === combo)
       if (!action) return
@@ -247,19 +300,23 @@ export function App() {
           <>
             <nav className="flex shrink-0 flex-col border-r border-line bg-raised/40" style={{ width: settings.sidebarLeftWidth }} aria-label="Main">
               <div className="flex-1 overflow-auto py-2">
-                {NAV.map((n) => (
-                  <button
-                    key={n.id}
-                    onClick={() => (n.id === 'library' && view === 'library' ? closeSeries() : st.go(n.id))}
-                    aria-current={view === n.id}
-                    className={cx(
-                      'mx-2 flex w-[calc(100%-1rem)] items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',
-                      view === n.id ? 'bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg'
-                    )}
-                  >
-                    <n.icon size={15} /> {n.label}
-                  </button>
-                ))}
+                {NAV.map((n) =>
+                  n.id === 'library' ? (
+                    <LibraryNav key={n.id} />
+                  ) : (
+                    <button
+                      key={n.id}
+                      onClick={() => st.go(n.id)}
+                      aria-current={view === n.id}
+                      className={cx(
+                        'mx-2 flex w-[calc(100%-1rem)] items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors',
+                        view === n.id ? 'bg-hover text-fg' : 'text-muted hover:bg-hover/60 hover:text-fg'
+                      )}
+                    >
+                      <n.icon size={15} /> {n.label}
+                    </button>
+                  )
+                )}
                 {view === 'reader' && <ReadingSidebarInfo />}
               </div>
               <OcrStatus s={st.ocr} />

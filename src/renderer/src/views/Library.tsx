@@ -68,12 +68,13 @@ function tag({ card, screen }: Ends): void {
     }
   }
 }
-function navigate(dir: 'forward' | 'back', update: () => void, from: () => Ends, to: () => Ends): void {
+function navigate(dir: 'forward' | 'back', update: () => void, from: () => Ends, to: () => Ends, kind: 'series' | 'section' = 'series'): void {
   if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return update()
   const gen = ++vtGen
   clearNames() // an interrupted transition may have left names behind
   tag(from())
   document.documentElement.dataset.vt = dir
+  document.documentElement.dataset.vtKind = kind
   const t = document.startViewTransition(() => {
     clearNames()
     flushSync(update)
@@ -83,6 +84,7 @@ function navigate(dir: 'forward' | 'back', update: () => void, from: () => Ends,
     if (gen !== vtGen) return // a newer transition took over; it cleans up after itself
     clearNames()
     delete document.documentElement.dataset.vt
+    delete document.documentElement.dataset.vtKind
   }
   t.finished.then(done, done)
 }
@@ -97,12 +99,67 @@ export async function openSeries(id: number, card?: HTMLElement | null): Promise
   navigate('forward', () => useStore.setState({ seriesId: id }), () => ({ card: card ?? null, screen: card?.closest('[data-library]') ?? null }), detail)
 }
 
+// ── Manga ⇄ Novels ───────────────────────────────────────────────────────────────────────────────────────────
+// The same transition: the section heading morphs, the header slides in from the side it comes from, and the
+// incoming cards rise in with the volume grid's stagger. Each section keeps its scroll position.
+
+type Section = 'manga' | 'novels'
+const sectionScroll: Record<Section, number> = { manga: 0, novels: 0 }
+/** Cards of a section that was just switched to rise in; later re-renders render them plainly. */
+let riseUntil = 0
+export const sectionRising = (): boolean => performance.now() < riseUntil
+
+export function switchSection(to: Section): void {
+  const st = useStore.getState()
+  const from = st.settings.librarySection
+  const set = (): void => {
+    useStore.setState((s) => ({ settings: { ...s.settings, librarySection: to } }))
+    void api('settings.set', { librarySection: to })
+  }
+  if (st.view !== 'library') return (set(), st.go('library'))
+  if (from === to) return // the active section: leave the view as it is
+  ++navSeq // a series still loading must not open over the other section
+  const screen = (): Ends => {
+    const el = document.querySelector('[data-library-section]')
+    return { card: el, screen: el }
+  }
+  const scroller = document.querySelector('[data-library-section] [data-library-scroll]')
+  if (scroller && !st.seriesId) sectionScroll[from] = scroller.scrollTop
+  if (from === 'manga' && !st.seriesId) libraryScroll = sectionScroll.manga
+  riseUntil = performance.now() + 900
+  navigate(to === 'novels' ? 'forward' : 'back', () => set(), screen, screen, 'section')
+}
+
 export function closeSeries(): void {
   const id = useStore.getState().seriesId
   ++navSeq // also cancels a series that is still loading
   if (!id) return
   const detail = document.querySelector('[data-series-detail]')
   navigate('back', () => useStore.setState({ seriesId: null }), () => ({ card: detail, screen: detail }), () => ({ card: document.querySelector(`[data-series-card="${id}"]`), screen: document.querySelector('[data-library]') }))
+}
+
+function NovelsView() {
+  const scroller = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = sectionScroll.novels
+  }, [])
+  const rising = sectionRising()
+  return (
+    <div className="flex h-full flex-col" data-library-section="novels">
+      <div className="flex items-center gap-2 border-b border-line bg-surface px-5 py-3" data-vt="head">
+        <h1 className="text-base font-semibold">
+          <span data-vt="title">Novels</span>
+        </h1>
+      </div>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-5" data-library-scroll data-vt="body">
+        <div className={cx(rising && 'vt-rise')}>
+          <Empty icon={<BookOpen size={36} />} title="Novels are coming">
+            Light novels and web novels (EPUB and text files) will live here, with the same dictionary, sentence saving and Anki export as manga.
+          </Empty>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 const Cover = ({ pageId, custom, className }: { pageId: number | null; custom?: string | null; className?: string }) =>
@@ -117,6 +174,7 @@ const Cover = ({ pageId, custom, className }: { pageId: number | null; custom?: 
 export function Library({ onImport }: { onImport?: (p: string, series?: string) => void }) {
   const { series, reload } = useLibrary()
   const seriesId = useStore((s) => s.seriesId)
+  const section = useStore((s) => s.settings.librarySection)
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('all')
   const [collections, setCollections] = useState<{ id: number; name: string; seriesIds: number[] }[]>([])
@@ -143,14 +201,18 @@ export function Library({ onImport }: { onImport?: (p: string, series?: string) 
   const scroller = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!seriesId && scroller.current) scroller.current.scrollTop = libraryScroll
-  }, [seriesId, series.length > 0])
+  }, [seriesId, series.length > 0, section])
 
+  if (section === 'novels') return <NovelsView />
+  const rising = sectionRising()
   if (seriesId) return <SeriesDetail id={seriesId} allSeries={series} collections={collections} reload={reload} onImport={pick} />
 
   return (
-    <div className="flex h-full flex-col" data-library>
+    <div className="flex h-full flex-col" data-library data-library-section="manga">
       <div className="flex items-center gap-2 border-b border-line bg-surface px-5 py-3" data-vt="head">
-        <h1 className="text-base font-semibold">Library</h1>
+        <h1 className="text-base font-semibold">
+          <span data-vt="title">Manga</span>
+        </h1>
         <div className="relative ml-4 w-64">
           <Search size={14} className="absolute left-2.5 top-2 text-muted" />
           <Input aria-label="Search library" placeholder="Search series…" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -192,8 +254,8 @@ export function Library({ onImport }: { onImport?: (p: string, series?: string) 
       ) : (
         <div ref={scroller} className="min-h-0 flex-1 overflow-auto p-5" data-library-scroll data-vt="body">
           <div className="grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>
-            {shown.map((s) => (
-              <div key={s.id} className="group" data-series-card={s.id}>
+            {shown.map((s, i) => (
+              <div key={s.id} className={cx('group', rising && 'vt-rise')} style={rising ? ({ '--i': i } as React.CSSProperties) : undefined} data-series-card={s.id}>
                 <button
                   onClick={(e) => void openSeries(s.id, e.currentTarget.parentElement)}
                   onPointerEnter={() => prefetchSeries(s.id)}
@@ -242,7 +304,7 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
   let rise = 0
 
   return (
-    <div className="flex h-full flex-col" data-series-detail={id}>
+    <div className="flex h-full flex-col" data-series-detail={id} data-library-section="manga">
       <div className="flex items-center gap-3 border-b border-line bg-surface px-5 py-3" data-vt="head">
         <IconButton label="Back to library" onClick={back}>
           <ArrowLeft size={16} />

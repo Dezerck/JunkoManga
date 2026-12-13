@@ -66,6 +66,9 @@ html[data-vt="back"]::view-transition-new(vt-head) { animation-name: vt-in-left;
 ::view-transition-new(vt-body) { animation: none; } /* volumes rise in on their own (.vt-rise) */
 html[data-vt="back"]::view-transition-old(vt-body) { animation: 160ms cubic-bezier(0.4, 0, 1, 1) both vt-out; }
 html[data-vt="back"]::view-transition-new(vt-body) { animation: 320ms cubic-bezier(0, 0, 0.2, 1) 40ms both vt-emerge; }
+/* Manga ⇄ Novels: no cover; the cards rise in for both directions. */
+html[data-vt-kind="section"]::view-transition-new(vt-body) { animation: none; }
+html[data-vt-kind="section"]::view-transition-old(vt-body) { animation: 180ms cubic-bezier(0.4, 0, 1, 1) both vt-recede; }
 .vt-rise { animation: vt-rise 420ms cubic-bezier(0.2, 0, 0, 1) both; animation-delay: calc(min(var(--i, 0), 14) * 26ms + 70ms); }
 @keyframes vt-out { to { opacity: 0; } }
 @keyframes vt-in-right { from { opacity: 0; transform: translateX(14px); } }
