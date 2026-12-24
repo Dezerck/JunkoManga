@@ -3,7 +3,8 @@ import { AlertTriangle, FolderOpen } from 'lucide-react'
 import { api } from '../api'
 import { attempt, useStore } from '../store'
 import { Badge, Button, Dialog, Input, Progress } from '../ui'
-import type { ImportPlan } from '../../../shared/types'
+import { LanguageSelect } from './Shelf'
+import type { ImportPlan, Language } from '../../../shared/types'
 
 export const libraryChanged = (): boolean => window.dispatchEvent(new Event('junko:library-changed'))
 
@@ -11,6 +12,7 @@ interface Row {
   include: boolean
   seriesTitle: string
   number: string
+  language: Language
   skipDuplicateCover: boolean
 }
 
@@ -30,7 +32,7 @@ export function ImportDialog({ path, series, onClose }: { path: string | null; s
     api('library.scan', path)
       .then((p) => {
         setPlan(p)
-        setRows(p.volumes.map((v) => ({ include: v.duplicateOf == null, seriesTitle: series || v.seriesTitle, number: v.number?.toString() ?? '', skipDuplicateCover: false })))
+        setRows(p.volumes.map((v) => ({ include: v.duplicateOf == null, seriesTitle: series || v.seriesTitle, number: v.number?.toString() ?? '', language: v.language ?? 'ja', skipDuplicateCover: false })))
       })
       .catch((e) => setError((e as Error).message))
       .finally(() => setBusy(false))
@@ -48,6 +50,7 @@ export function ImportDialog({ path, series, onClose }: { path: string | null; s
         author: v.author,
         number: r.number.trim() === '' ? null : Number(r.number),
         title: v.title,
+        language: r.language,
         coverFile: v.coverFile,
         skipDuplicateCover: r.skipDuplicateCover
       }))
@@ -97,6 +100,8 @@ export function ImportDialog({ path, series, onClose }: { path: string | null; s
             <span className="text-xs text-muted">Series name for all:</span>
             <Input className="jp max-w-xs" list="import-series-titles" defaultValue={rows.every((r) => r.seriesTitle === rows[0]?.seriesTitle) ? rows[0]?.seriesTitle : ''} onBlur={(e) => e.target.value.trim() && setAllSeries(e.target.value.trim())} />
             <datalist id="import-series-titles">{plan.seriesTitles.map((title) => <option key={title} value={title} />)}</datalist>
+            <span className="ml-3 text-xs text-muted">Language for all:</span>
+            <LanguageSelect mixed={rows.some((r) => r.language !== rows[0]?.language)} value={rows.every((r) => r.language === rows[0]?.language) ? (rows[0]?.language ?? 'ja') : ''} onChange={(language) => setRows((r) => r.map((x) => ({ ...x, language })))} />
           </div>
           <table className="w-full text-[13px]">
             <thead className="text-left text-xs text-muted">
@@ -105,6 +110,7 @@ export function ImportDialog({ path, series, onClose }: { path: string | null; s
                 <th>Volume folder</th>
                 <th className="w-40">Series</th>
                 <th className="w-20">Vol #</th>
+                <th className="w-28 pl-1">Language</th>
                 <th className="w-16 text-right">Pages</th>
                 <th className="w-56 pl-3">Notes</th>
               </tr>
@@ -121,6 +127,9 @@ export function ImportDialog({ path, series, onClose }: { path: string | null; s
                   </td>
                   <td className="py-1 pl-1">
                     <Input className="h-7" value={rows[i]?.number ?? ''} onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, number: e.target.value } : x)))} />
+                  </td>
+                  <td className="py-1 pl-1">
+                    <LanguageSelect className="h-7 w-full" value={rows[i]?.language ?? 'ja'} onChange={(language) => setRows((r) => r.map((x, j) => (j === i ? { ...x, language } : x)))} />
                   </td>
                   <td className="py-1.5 text-right tabular-nums">{v.files.length}</td>
                   <td className="space-y-1 py-1.5 pl-3 text-xs">

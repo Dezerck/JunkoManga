@@ -277,7 +277,7 @@ export function NovelReader() {
           ) : (
             <>
               {/* Cleaned on import: only text, headings, ruby and local images remain. */}
-              <div ref={body} className="novel-text jp selectable" style={novelStyle(settings)} onClick={(e) => void onClick(e)} dangerouslySetInnerHTML={{ __html: html }} />
+              <div ref={body} lang={novel?.language} className="novel-text jp selectable" style={novelStyle(settings)} onClick={(e) => void onClick(e)} dangerouslySetInnerHTML={{ __html: html }} />
               {idx !== null && idx < chapters.length - 1 && (
                 <div className="mt-12 flex justify-center">
                   <Button variant="primary" onClick={() => go(idx + 1)}>

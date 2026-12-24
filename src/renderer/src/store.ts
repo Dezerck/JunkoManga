@@ -28,6 +28,7 @@ interface State {
   reader: { volumeId: number; pageIdx: number | null; highlightRegionId?: number } | null
   novelId: number | null
   novelSeries: string | null // the novel series page that is open in the Library
+  novelImport: { path: string; folder: boolean } | null // chosen, waiting for its language
   bookTitle: string | null // the open novel's title, used where a manga passes its series title
   ctx: ReaderContext | null
   region: OcrRegion | null // selected speech bubble
@@ -63,6 +64,7 @@ export const useStore = create<State>((set, get) => ({
   reader: null,
   novelId: null,
   novelSeries: null,
+  novelImport: null,
   bookTitle: null,
   ctx: null,
   region: null,

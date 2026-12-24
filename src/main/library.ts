@@ -7,7 +7,7 @@ import AdmZip from 'adm-zip'
 import { db, now, mediaDir } from './db'
 import { SeriesMatcher, seriesKey } from './seriesMatching'
 import { ARCHIVE_EXT, IMAGE_EXT, coverCandidates, naturalCompare, parseVolumeName, sortPages } from './naming'
-import type { Bookmark, ImportPlan, ImportVolumePlan, Page, Series, Volume } from '../shared/types'
+import type { Bookmark, ImportPlan, ImportVolumePlan, Language, Page, Series, Volume } from '../shared/types'
 
 type Dims = Map<string, { w: number; h: number }>
 // Last scan kept in main so commit doesn't need large file lists back from the renderer.
@@ -109,7 +109,8 @@ async function finishPlan(
     duplicateCoverOf,
     invalidFiles,
     existingVolumeId: existing?.id ?? null,
-    duplicateOf: null
+    duplicateOf: null,
+    language: null
   }
 }
 
@@ -122,11 +123,13 @@ export async function scan(root: string): Promise<ImportPlan> {
   for (const v of volumes) matcher.remember(v.title, v.folder_path)
   const plan: ImportPlan = { root, volumes: [], emptyFolders: [], seriesTitles: titles }
   const findDuplicate = db.prepare('SELECT v.id FROM volumes v JOIN series s ON s.id = v.series_id WHERE s.title = ? AND v.number = ? AND v.folder_path != ?')
+  const findLanguage = db.prepare('SELECT v.language FROM volumes v JOIN series s ON s.id = v.series_id WHERE v.folder_path = ? OR s.title = ? ORDER BY v.folder_path = ? DESC, v.id DESC LIMIT 1').pluck()
   const add = (result: { plan: ImportVolumePlan; dims: Dims }): void => {
     const v = result.plan
     v.seriesTitle = matcher.match(v.folderPath, v.seriesTitle)
     const dup = findDuplicate.get(v.seriesTitle, v.number, v.folderPath) as { id: number } | undefined
     v.duplicateOf = dup?.id ?? null
+    v.language = (findLanguage.get(v.folderPath, v.seriesTitle, v.folderPath) as Language | undefined) ?? null
     matcher.remember(v.seriesTitle, v.folderPath)
     scanned.set(v.folderPath, result)
     plan.volumes.push(v)
@@ -169,6 +172,7 @@ export interface ImportChoice {
   title: string
   coverFile: string | null
   skipDuplicateCover: boolean
+  language: Language
 }
 
 /** Commits the user-confirmed plan. Existing folders are re-synced (pages matched by file name, keeping OCR & bookmarks). */
@@ -191,12 +195,12 @@ export function commitImport(choices: ImportChoice[]): { imported: number; updat
       const files = s.plan.files.filter((f) => !(c.skipDuplicateCover && f === s.plan.duplicateCoverOf))
       let vol = db.prepare('SELECT id FROM volumes WHERE folder_path = ?').get(c.folderPath) as { id: number } | undefined
       if (vol) {
-        db.prepare('UPDATE volumes SET series_id=?, title=?, number=?, missing=0 WHERE id=?').run(series.id, c.title, c.number, vol.id)
+        db.prepare('UPDATE volumes SET series_id=?, title=?, number=?, language=?, missing=0 WHERE id=?').run(series.id, c.title, c.number, c.language, vol.id)
         updated++
       } else {
         const r = db
-          .prepare('INSERT INTO volumes(series_id, title, number, folder_path, source_type, created_at) VALUES(?,?,?,?,?,?)')
-          .run(series.id, c.title, c.number, c.folderPath, s.plan.sourceType, t)
+          .prepare('INSERT INTO volumes(series_id, title, number, folder_path, source_type, language, created_at) VALUES(?,?,?,?,?,?,?)')
+          .run(series.id, c.title, c.number, c.folderPath, s.plan.sourceType, c.language, t)
         vol = { id: Number(r.lastInsertRowid) }
         imported++
       }
@@ -253,7 +257,8 @@ export function listSeries(): Series[] {
         (SELECT count(*) FROM page_reads pr JOIN pages p ON p.id = pr.page_id JOIN volumes v ON v.id = p.volume_id WHERE v.series_id = s.id) AS pages_read,
         (SELECT v.cover_page_id FROM volumes v WHERE v.series_id = s.id ORDER BY coalesce(v.number, 1e9), v.title LIMIT 1) AS cover_page_id,
         (SELECT max(rp.updated_at) FROM reading_progress rp JOIN volumes v ON v.id = rp.volume_id WHERE v.series_id = s.id) AS last_read_at,
-        (SELECT rp.volume_id FROM reading_progress rp JOIN volumes v ON v.id = rp.volume_id WHERE v.series_id = s.id ORDER BY rp.updated_at DESC LIMIT 1) AS last_volume_id
+        (SELECT rp.volume_id FROM reading_progress rp JOIN volumes v ON v.id = rp.volume_id WHERE v.series_id = s.id ORDER BY rp.updated_at DESC LIMIT 1) AS last_volume_id,
+        (SELECT group_concat(DISTINCT v.language) FROM volumes v WHERE v.series_id = s.id) AS languages
       FROM series s ORDER BY s.title`
     )
     .all() as Record<string, unknown>[]
@@ -268,7 +273,8 @@ export function listSeries(): Series[] {
     pagesRead: r.pages_read as number,
     pageCount: r.page_count as number,
     lastReadAt: r.last_read_at as number | null,
-    lastVolumeId: r.last_volume_id as number | null
+    lastVolumeId: r.last_volume_id as number | null,
+    languages: ((r.languages as string | null)?.split(',') ?? []).sort().reverse() as Language[] // JP before EN
   }))
 }
 
@@ -287,7 +293,8 @@ const toVolume = (r: Record<string, unknown>): Volume => ({
   missing: !!r.missing,
   progressIdx: r.progress_idx as number,
   completed: !!r.completed,
-  lastReadAt: r.last_read_at as number | null
+  lastReadAt: r.last_read_at as number | null,
+  language: r.language as Language
 })
 
 export function listVolumes(seriesId: number): Volume[] {
@@ -340,13 +347,14 @@ export function saveProgress(volumeId: number, pageIdx: number, pageId: number |
   if (pageId) db.prepare('INSERT OR IGNORE INTO page_reads(page_id, first_read_at) VALUES(?, ?)').run(pageId, t)
 }
 
-export function updateSeries(id: number, patch: { title?: string; author?: string | null; favorite?: boolean }): void {
+export function updateSeries(id: number, patch: { title?: string; author?: string | null; favorite?: boolean; language?: Language }): void {
   if (patch.title !== undefined) {
     if (!patch.title.trim()) throw new Error('Series title cannot be empty')
     db.prepare('UPDATE series SET title = ?, updated_at = ? WHERE id = ?').run(patch.title.trim(), now(), id)
   }
   if (patch.author !== undefined) db.prepare('UPDATE series SET author = ? WHERE id = ?').run(patch.author, id)
   if (patch.favorite !== undefined) db.prepare('UPDATE series SET favorite = ? WHERE id = ?').run(patch.favorite ? 1 : 0, id)
+  if (patch.language !== undefined) db.prepare('UPDATE volumes SET language = ? WHERE series_id = ?').run(patch.language, id)
 }
 
 /** Copies a user-chosen cover image into app data (the original file is only read). */

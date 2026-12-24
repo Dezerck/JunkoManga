@@ -25,7 +25,7 @@ import * as novels from './novels'
 import * as characters from './characters'
 import { modelFields, ensureModel } from './anki'
 import { defaultTemplates } from './anki/notes'
-import type { Rect, SetupStatus } from '../shared/types'
+import type { Language, Rect, SetupStatus } from '../shared/types'
 import type { Settings } from '../shared/settings'
 
 const win = (): BrowserWindow | undefined => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
@@ -136,7 +136,7 @@ export const handlers = {
   'appearance.removeBackground': (rel: string) => {
     if (/^backgrounds\/[\w-]+\.(gif|png|jpe?g|webp)$/.test(rel)) rmSync(join(mediaDir, rel), { force: true })
   },
-  'novels.read': (file: string) => novels.readNovelFile(file),
+  'novels.read': (file: string, language: Language) => novels.readNovelFile(file, language),
   'novels.fetch': (url: string) => novels.fetchPage(url),
   'novels.create': (n: novels.NewNovel) => novels.createNovel(n),
   'novels.list': () => novels.listNovels(),
@@ -146,6 +146,7 @@ export const handlers = {
   'novels.progress': (id: number, chapterIdx: number, position: number) => novels.saveNovelProgress(id, chapterIdx, position),
   'novels.delete': (id: number) => novels.deleteNovel(id),
   'novels.filesIn': (dir: string) => novels.novelFilesIn(String(dir)),
+  'novels.setLanguage': (id: number, language: Language, chapters: novels.NewNovel['chapters'] | null) => novels.setNovelLanguage(Number(id), language, chapters),
   'novels.setSeries': (id: number, series: string | null, volume?: number | null) => novels.setNovelSeries(Number(id), series, volume),
   'novels.renameSeries': (from: string, to: string) => novels.renameNovelSeries(String(from), String(to)),
   'novels.setSeriesAuthor': (series: string, author: string | null) => novels.setNovelSeriesAuthor(String(series), author),
@@ -163,7 +164,7 @@ export const handlers = {
     return { volumeId: l.volumeId, idx: l.idx }
   },
   'library.progress': (volumeId: number, idx: number, pageId: number | null) => lib.saveProgress(Number(volumeId), Number(idx), pageId),
-  'library.updateSeries': (id: number, patch: { title?: string; author?: string | null; favorite?: boolean }) => lib.updateSeries(Number(id), patch),
+  'library.updateSeries': (id: number, patch: { title?: string; author?: string | null; favorite?: boolean; language?: Language }) => lib.updateSeries(Number(id), patch),
   'library.setSeriesCover': (id: number, path: string | null) => lib.setSeriesCover(Number(id), path),
   'library.updateVolume': (id: number, patch: { title?: string; number?: number | null; seriesId?: number; coverPageId?: number }) => lib.updateVolume(Number(id), patch),
   'library.removeVolume': (id: number) => lib.removeVolume(Number(id)),

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BarChart3, Bookmark, BookOpen, BookText, ChevronRight, Clock, Layers, Library as LibraryIcon, MessageSquareQuote, PanelLeft, PanelRight, Settings as SettingsIcon, Send } from 'lucide-react'
 import { api, on, thumbUrl } from './api'
-import { attempt, emitAction, keyCombo, useStore } from './store'
+import { emitAction, keyCombo, useStore } from './store'
 import { cx, IconButton, Progress } from './ui'
 import { DEFAULT_SHORTCUTS, THEMES, type ShortcutAction } from '../../shared/settings'
 import { LibraryBackdrop, sectionBackground } from './components/Backdrop'
@@ -10,7 +10,7 @@ import { Library, closeSeries, switchSection } from './views/Library'
 import { ContinueReading } from './views/ContinueReading'
 import { Reader } from './views/Reader'
 import { NovelReader } from './views/NovelReader'
-import { importNovelFile, isNovelFile } from './novel/import'
+import { isNovelFile } from './novel/import'
 import { VocabView } from './views/Vocab'
 import { SentencesView } from './views/Sentences'
 import { BookmarksView } from './views/Bookmarks'
@@ -21,6 +21,7 @@ import { RightPanel } from './components/RightPanel'
 import { Dialogs } from './components/Dialogs'
 import { SetupWizard } from './components/SetupWizard'
 import { ImportDialog } from './components/ImportDialog'
+import { NovelImportDialog } from './components/NovelImport'
 
 const NAV = [
   { id: 'library', label: 'Library', icon: LibraryIcon },
@@ -314,7 +315,7 @@ export function App() {
         setDragging(false)
         const f = e.dataTransfer.files[0]
         const p = f && window.junko.pathForFile(f)
-        if (p && isNovelFile(p)) void attempt(() => importNovelFile(p)).then((id) => id && useStore.setState({ view: 'library', novelId: null, settings: { ...useStore.getState().settings, librarySection: 'novels' } }))
+        if (p && isNovelFile(p)) useStore.setState({ novelImport: { path: p, folder: false } })
         else if (p) (setImportSeries(null), setImportPath(p))
       }}
     >
@@ -375,6 +376,7 @@ export function App() {
         </div>
       )}
       <ImportDialog path={importPath} series={importSeries} onClose={() => setImportPath(null)} />
+      <NovelImportDialog />
       <Dialogs />
       <SetupWizard />
       <div className="pointer-events-none fixed bottom-4 left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2" role="status" aria-live="polite">

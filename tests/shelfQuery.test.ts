@@ -4,12 +4,12 @@ import { fraction, initialQuery, shelfItems } from '../src/renderer/src/shelfQue
 
 const first: Series = {
   id: 1, title: 'Book 10', favorite: true, author: null, volumeCount: 1, pageCount: 50, pagesRead: 25,
-  lastReadAt: 12, lastVolumeId: 1, coverPageId: null, customCover: null
+  lastReadAt: 12, lastVolumeId: 1, coverPageId: null, customCover: null, languages: ['ja']
 }
 const other = { ...first, id: 2, title: 'Book 2', favorite: false, pagesRead: 5, lastReadAt: 34 }
 const novel: Novel = {
   id: 1, title: 'Ｒｅ：ゼロ', author: '長月', source: 'web', cover: null, location: '',
-  chapterCount: 20, chapterIdx: 4, position: .5, lastReadAt: 14, series: null, volume: null, seriesCover: null
+  chapterCount: 20, chapterIdx: 4, position: .5, lastReadAt: 14, series: null, volume: null, seriesCover: null, language: 'ja'
 }
 
 describe('Library queries', () => {

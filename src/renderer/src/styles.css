@@ -107,6 +107,7 @@ html[data-motion="instant"] [data-backdrop] { transition: none; }
 /* Novel reader */
 .novel-text { line-height: var(--leading, 1.95); }
 .novel-text p { margin: 0; cursor: text; }
+.novel-text[lang=en] p { margin-bottom: 0.9em; }
 .novel-text h1, .novel-text h2, .novel-text h3, .novel-text h4 { font-weight: 600; font-size: 1.25em; margin: 1.2em 0 0.8em; }
 .novel-text rt { font-size: var(--ruby, 0.5em); }
 .novel-text img { display: block; max-width: 100%; max-height: 85vh; margin: 1.5em auto; border-radius: 6px; }

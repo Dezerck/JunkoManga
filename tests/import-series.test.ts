@@ -7,7 +7,7 @@ import { SeriesMatcher } from '../src/main/seriesMatching'
 
 const temp = mkdtempSync(join(tmpdir(), 'junko-import-'))
 vi.mock('electron', () => ({ app: { getPath: () => temp } }))
-const { scan, commitImport, mergeSeries, saveProgress, addBookmark, updateSeries } = await import('../src/main/library')
+const { scan, commitImport, listSeries, mergeSeries, saveProgress, addBookmark, updateSeries } = await import('../src/main/library')
 const { db } = await import('../src/main/db')
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9toAAAAASUVORK5CYII=', 'base64')
 
@@ -25,13 +25,13 @@ afterAll(() => {
 
 it('resolves bilingual releases, remembers manual assignments and preserves the existing library during a merge', async () => {
   const english = (await scan(volume('Blue Lock v33', 'Blue Lock v33'))).volumes[0]
-  commitImport([{ ...english, skipDuplicateCover: false }])
+  commitImport([{ ...english, skipDuplicateCover: false, language: 'ja' as const }])
   const target = db.prepare('SELECT id FROM series').pluck().get() as number
   const folder = volume('Blue Lock v03-12', '[作者] ブルーロック 第03巻')
   const japanese = (await scan(folder)).volumes[0]
   expect(japanese.seriesTitle).toBe('Blue Lock')
   // Recreate the split produced by older builds.
-  commitImport([{ ...japanese, seriesTitle: 'ブルーロック', skipDuplicateCover: false }])
+  commitImport([{ ...japanese, seriesTitle: 'ブルーロック', skipDuplicateCover: false, language: 'ja' as const }])
   const { id, series_id, cover_page_id } = db.prepare('SELECT id, series_id, cover_page_id FROM volumes WHERE number=3').get() as { id: number; series_id: number; cover_page_id: number }
   saveProgress(id, 0, cover_page_id)
   const bookmark = addBookmark(cover_page_id, 'keep')
@@ -62,4 +62,18 @@ it('uses shared source names in either language and does not pick an ambiguous a
   matcher.remember('Edition B', join('Other v1', 'Blue Lock v1'))
   expect(matcher.match('Blue Lock v34.cbz', 'Blue Lock')).toBe('Blue Lock')
   expect(matcher.match(join('Downloads', 'Different v1'), 'Different')).toBe('Different')
+})
+
+it('keeps a language per volume and suggests it for the rest of the series', async () => {
+  const one = (await scan(volume('Akagi v01', 'Akagi v01'))).volumes[0]
+  expect(one.language).toBe(null)
+  commitImport([{ ...one, skipDuplicateCover: false, language: 'en' as const }])
+  const two = (await scan(volume('Akagi v02', 'Akagi v02'))).volumes[0]
+  expect(two.language).toBe('en')
+  commitImport([{ ...two, skipDuplicateCover: false, language: 'ja' as const }])
+  expect((await scan(one.folderPath)).volumes[0].language).toBe('en')
+  const akagi = listSeries().find((s) => s.title === 'Akagi')!
+  expect(akagi.languages).toEqual(['ja', 'en'])
+  updateSeries(akagi.id, { language: 'en' })
+  expect(listSeries().find((s) => s.id === akagi.id)!.languages).toEqual(['en'])
 })

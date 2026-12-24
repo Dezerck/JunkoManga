@@ -1,6 +1,8 @@
 import type { SpreadSource } from './spread'
 // Types shared by main, preload and renderer. Keep plain JSON-serializable shapes (they cross IPC).
 
+export type Language = 'ja' | 'en'
+
 export interface Series {
   id: number
   title: string
@@ -13,6 +15,7 @@ export interface Series {
   pageCount: number
   lastReadAt: number | null
   lastVolumeId: number | null
+  languages: Language[] // of its volumes
 }
 
 export interface Novel {
@@ -29,6 +32,7 @@ export interface Novel {
   series: string | null // set for volumes imported together from a folder
   volume: number | null
   seriesCover: string | null // the series' custom cover, media-relative
+  language: Language
 }
 
 export interface NovelBookmark {
@@ -56,7 +60,16 @@ export interface NovelChapterInfo {
 export type NovelFile =
   | { kind: 'epub'; title: string; author: string | null; cover: string | null; mediaDir: string; chapters: { title: string; html: string }[] }
   | { kind: 'txt'; title: string; text: string }
-  | { kind: 'pdf'; title: string; author: string | null; pages: string[] }
+  | { kind: 'pdf'; title: string; author: string | null; pages: string[]; lines: PdfLine[][] }
+
+/** A printed line and its place on the page, in points from the bottom left. Italics sit between U+E000 and U+E001. */
+export interface PdfLine {
+  text: string
+  x: number
+  right: number
+  y: number
+  size: number
+}
 
 export interface Volume {
   id: number
@@ -71,6 +84,7 @@ export interface Volume {
   progressIdx: number
   completed: boolean
   lastReadAt: number | null
+  language: Language
 }
 
 export interface Page {
@@ -129,6 +143,7 @@ export interface ImportVolumePlan {
   invalidFiles: string[]
   existingVolumeId: number | null // same folder already imported
   duplicateOf: number | null // another volume with same series + number
+  language: Language | null // already known for this volume or its series
 }
 
 export interface ImportPlan {

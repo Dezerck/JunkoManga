@@ -87,6 +87,7 @@ nav[data-mode=full] #library-sections button { margin-left: 42px; width: calc(10
 .book-title { line-height: 1.45; font-weight: 650; font-size: 1.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .book-meta, .book-author { font-size: .88em; color: var(--text-muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .book-author { display: none; }
+.lang-tag { display: inline-block; margin-right: 6px; padding: 0 4px; border-radius: 4px; background: var(--bg-hover); color: var(--text); font-size: 10px; font-weight: 650; line-height: 1.6; letter-spacing: .04em; vertical-align: 1px; }
 .read-track { height: 4px; background: color-mix(in srgb, var(--text-muted) 19%, transparent); border-radius: 4px; margin-top: 11px; overflow: hidden; }
 .read-track > div { background: var(--accent); height: 100%; border-radius: inherit; }
 .read-action { color: var(--link); background: var(--selection); display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 7px; }

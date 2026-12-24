@@ -8,7 +8,7 @@ import { basename, dirname, extname, join, posix } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { db, mediaDir, now } from './db'
-import type { Novel, NovelBookmark, NovelChapterInfo, NovelFile } from '../shared/types'
+import type { Language, Novel, NovelBookmark, NovelChapterInfo, NovelFile, PdfLine } from '../shared/types'
 
 const IMG = /\.(jpe?g|png|gif|webp|svg|bmp|avif)$/i
 const attr = (tag: string, name: string): string | null => tag.match(new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i'))?.slice(2).find((v) => v != null) ?? null
@@ -81,13 +81,47 @@ function readEpub(file: string): NovelFile {
   return { kind: 'epub', title, author, cover, mediaDir: dir, chapters }
 }
 
-async function readPdf(file: string): Promise<NovelFile> {
+/** Text items to printed lines with their positions, for rebuilding paragraphs. */
+function pdfLines(items: { str: string; transform: number[]; width: number; hasEOL: boolean; fontName: string }[], italic: Set<string>): PdfLine[] {
+  const lines: PdfLine[] = []
+  let l: PdfLine | null = null
+  for (const it of items) {
+    const [a, b, , , x, y] = it.transform
+    const size = Math.hypot(a, b)
+    if (it.str.trim()) {
+      if (l && Math.abs(l.y - y) > Math.max(l.size, size) * 0.6) lines.push(l), (l = null)
+      l ??= { text: '', x, right: x, y, size }
+      l.text += italic.has(it.fontName) ? `\uE000${it.str}\uE001` : it.str
+      l.right = Math.max(l.right, x + it.width)
+      l.size = Math.max(l.size, size)
+    } else if (l && it.str && !l.text.endsWith(' ')) l.text += ' '
+    if (it.hasEOL && l) lines.push(l), (l = null)
+  }
+  if (l) lines.push(l)
+  return lines.map((x) => ({ ...x, text: x.text.replace(/\s+/g, ' ').trim() }))
+}
+
+async function readPdf(file: string, language: Language): Promise<NovelFile> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
   const pkg = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
   const doc = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(file)), cMapUrl: pathToFileURL(join(pkg, 'cmaps') + '/').href, cMapPacked: true, standardFontDataUrl: pathToFileURL(join(pkg, 'standard_fonts') + '/').href, isEvalSupported: false }).promise
   const pages: string[] = []
+  const lines: PdfLine[][] = []
+  const fonts = new Set<string>()
+  const italic = new Set<string>()
   for (let i = 1; i <= doc.numPages; i++) {
-    const content = await (await doc.getPage(i)).getTextContent()
+    const page = await doc.getPage(i)
+    const content = await page.getTextContent()
+    if (language === 'en') {
+      const items = content.items.filter((it) => 'str' in it)
+      const unseen = [...new Set(items.map((it) => it.fontName))].filter((f) => !fonts.has(f))
+      if (unseen.length) await page.getOperatorList() // loads the page's fonts, whose names say whether they are italic
+      for (const f of unseen) {
+        fonts.add(f)
+        if (page.commonObjs.has(f) && /italic|oblique/i.test(page.commonObjs.get(f)?.name ?? '')) italic.add(f)
+      }
+      lines.push(pdfLines(items, italic))
+    }
     pages.push(content.items.map((it) => ('str' in it ? it.str + (it.hasEOL ? '\n' : '') : '')).join(''))
   }
   const meta = (await doc.getMetadata().catch(() => null))?.info as { Title?: string; Author?: string } | undefined
@@ -96,13 +130,13 @@ async function readPdf(file: string): Promise<NovelFile> {
   // Metadata titles are often junk (a URL, "Microsoft Word - x.docx"); the file name is better then.
   const t = meta?.Title?.trim() ?? ''
   const good = t && t.length <= 120 && !/^(data:|https?:|[a-z]:\\|microsoft|untitled)/i.test(t)
-  return { kind: 'pdf', title: good ? t : basename(file, extname(file)), author: meta?.Author?.trim() || null, pages }
+  return { kind: 'pdf', title: good ? t : basename(file, extname(file)), author: meta?.Author?.trim() || null, pages, lines }
 }
 
-export async function readNovelFile(file: string): Promise<NovelFile> {
+export async function readNovelFile(file: string, language: Language): Promise<NovelFile> {
   const ext = extname(file).toLowerCase()
   if (ext === '.epub') return readEpub(file)
-  if (ext === '.pdf') return readPdf(file)
+  if (ext === '.pdf') return readPdf(file, language)
   if (ext === '.txt') return { kind: 'txt', title: basename(file, ext), text: decodeText(readFileSync(file)) }
   throw new Error('Choose an .epub, .pdf or .txt file.')
 }
@@ -135,21 +169,48 @@ export interface NewNovel {
   mediaDir: string | null
   series?: string | null
   volume?: number | null
+  language: Language
   chapters: { title: string; part?: string; url?: string | null; html: string | null }[]
 }
 
 export function createNovel(n: NewNovel): number {
   if (!n.chapters.length) throw new Error('Nothing to import: no chapters were found.')
   return db.transaction(() => {
-    const id = Number(db.prepare('INSERT INTO novels(title, author, source, location, cover, media_dir, series, volume, created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(n.title.trim() || 'Untitled', n.author, n.source, n.location, n.cover, n.mediaDir, n.series?.trim() || null, n.volume ?? null, now()).lastInsertRowid)
-    const put = db.prepare('INSERT INTO novel_chapters(novel_id, idx, title, part, url, html) VALUES(?,?,?,?,?,?)')
-    n.chapters.forEach((c, i) => put.run(id, i, c.title, c.part ?? '', c.url ?? null, c.html))
+    const id = Number(db.prepare('INSERT INTO novels(title, author, source, location, cover, media_dir, series, volume, language, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(n.title.trim() || 'Untitled', n.author, n.source, n.location, n.cover, n.mediaDir, n.series?.trim() || null, n.volume ?? null, n.language, now()).lastInsertRowid)
+    putChapters(id, n.chapters)
     return id
   })()
 }
 
-type NovelRow = { id: number; title: string; author: string | null; source: Novel['source']; location: string; cover: string | null; chapter_idx: number; position: number; last_read_at: number | null; series: string | null; volume: number | null; series_cover: string | null; n: number }
-const toNovel = (r: NovelRow): Novel => ({ id: r.id, title: r.title, author: r.author, source: r.source, location: r.location, cover: r.cover, chapterCount: r.n, chapterIdx: r.chapter_idx, position: r.position, lastReadAt: r.last_read_at, series: r.series, volume: r.volume, seriesCover: r.series_cover })
+function putChapters(id: number, chapters: NewNovel['chapters']): void {
+  const put = db.prepare('INSERT INTO novel_chapters(novel_id, idx, title, part, url, html) VALUES(?,?,?,?,?,?)')
+  chapters.forEach((c, i) => put.run(id, i, c.title, c.part ?? '', c.url ?? null, c.html))
+}
+
+/** Sets a novel's language. `chapters`: its text read again for that language; the reading place and bookmarks move to about the same point. */
+export function setNovelLanguage(id: number, language: Language, chapters: NewNovel['chapters'] | null): void {
+  if (chapters && !chapters.length) throw new Error('No chapters were found in the file.')
+  db.transaction(() => {
+    db.prepare('UPDATE novels SET language = ? WHERE id = ?').run(language, id)
+    if (!chapters) return
+    const old = db.prepare('SELECT count(*) FROM novel_chapters WHERE novel_id = ?').pluck().get(id) as number
+    db.prepare('DELETE FROM novel_chapters WHERE novel_id = ?').run(id)
+    putChapters(id, chapters)
+    if (!old || old === chapters.length) return
+    const move = (idx: number, position: number): [number, number] => {
+      const at = Math.min(chapters.length - 1e-6, ((idx + position) / old) * chapters.length)
+      return [Math.floor(at), at % 1]
+    }
+    const n = db.prepare('SELECT chapter_idx, position FROM novels WHERE id = ?').get(id) as { chapter_idx: number; position: number }
+    db.prepare('UPDATE novels SET chapter_idx = ?, position = ? WHERE id = ?').run(...move(n.chapter_idx, n.position), id)
+    for (const b of db.prepare('SELECT id, chapter_idx, position FROM novel_bookmarks WHERE novel_id = ?').all(id) as { id: number; chapter_idx: number; position: number }[]) {
+      db.prepare('UPDATE novel_bookmarks SET chapter_idx = ?, position = ? WHERE id = ?').run(...move(b.chapter_idx, b.position), b.id)
+    }
+  })()
+}
+
+type NovelRow = { id: number; title: string; author: string | null; source: Novel['source']; location: string; cover: string | null; chapter_idx: number; position: number; last_read_at: number | null; series: string | null; volume: number | null; series_cover: string | null; language: Language; n: number }
+const toNovel = (r: NovelRow): Novel => ({ id: r.id, title: r.title, author: r.author, source: r.source, location: r.location, cover: r.cover, chapterCount: r.n, chapterIdx: r.chapter_idx, position: r.position, lastReadAt: r.last_read_at, series: r.series, volume: r.volume, seriesCover: r.series_cover, language: r.language })
 
 export function listNovels(): Novel[] {
   return (db.prepare('SELECT n.*, s.cover AS series_cover, (SELECT count(*) FROM novel_chapters c WHERE c.novel_id = n.id) AS n FROM novels n LEFT JOIN novel_series s ON s.name = n.series ORDER BY coalesce(n.last_read_at, n.created_at) DESC').all() as NovelRow[]).map(toNovel)

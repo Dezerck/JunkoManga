@@ -1,4 +1,5 @@
 // Plain-text side of novels (no DOM, unit-tested): TXT/PDF chapters, Aozora ruby, and sentence/word positions.
+import type { Language } from '../../../shared/types'
 
 export interface Chapter {
   title: string
@@ -17,29 +18,38 @@ export function aozora(line: string): string {
 }
 
 const HEADING = /^(第[0-9０-９〇一二三四五六七八九十百千]+[章話部幕節回巻]|プロローグ|エピローグ|序章|終章|間章|幕間|あとがき)/
+export const ENGLISH_HEADING = /^((chapter|volume|book|part|act|episode)\s+(\d+|[ivxlc]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|(prologue|epilogue|interlude|intermission|afterword|foreword|preface|introduction)\s*($|[:.\-–—\d]))/i
 const PER_CHAPTER = 400 // lines; long stretches without headings are split so a chapter opens quickly
 
-/** Splits a novel's text into chapters at heading lines (第一章, プロローグ, …), one paragraph per line. */
-export function textChapters(text: string): Chapter[] {
+/** Titled runs of HTML blocks to chapters; empty runs go, long ones are split. */
+export function toChapters(groups: { title: string; blocks: string[] }[]): Chapter[] {
+  const out: Chapter[] = []
+  for (const g of groups) {
+    for (let i = 0; i < g.blocks.length; i += PER_CHAPTER) {
+      const n = Math.floor(i / PER_CHAPTER)
+      out.push({ title: (g.title || `Part ${out.length + 1}`) + (n > 0 ? ` (${n + 1})` : ''), html: g.blocks.slice(i, i + PER_CHAPTER).join('') })
+    }
+  }
+  return out
+}
+
+/** Splits a novel's text into chapters at heading lines (第一章, プロローグ, Chapter 1, …), one paragraph per line. */
+export function textChapters(text: string, language: Language = 'ja'): Chapter[] {
+  const en = language === 'en'
   // Aozora files explain their notation between two dashed lines near the top; that is not part of the story.
   const lines = text.replace(/\r\n?/g, '\n').replace(/^-{10,}\n[\s\S]*?\n-{10,}\n/m, '').split('\n')
   const groups: { title: string; lines: string[] }[] = [{ title: '', lines: [] }]
   for (const line of lines) {
     const plain = line.replace(/［＃[^］]*］/g, '').replace(/《[^》]*》|[｜|]/g, '').trim()
-    if (plain.length <= 40 && HEADING.test(plain)) groups.push({ title: plain, lines: [] })
-    groups[groups.length - 1].lines.push(line)
+    if (en ? plain.length <= 80 && ENGLISH_HEADING.test(plain) : plain.length <= 40 && HEADING.test(plain)) groups.push({ title: plain, lines: [] })
+    // English paragraphs are spaced by the reader, so their blank lines go.
+    if (!en || plain) groups[groups.length - 1].lines.push(line)
   }
-  const out: Chapter[] = []
-  for (const g of groups) {
-    if (!g.lines.some((l) => l.trim())) continue
-    for (let i = 0; i < g.lines.length; i += PER_CHAPTER) {
-      const chunk = g.lines.slice(i, i + PER_CHAPTER)
-      const n = Math.floor(i / PER_CHAPTER)
-      const html = chunk.map((l, j) => (g.title && i === 0 && j === 0 ? `<h2>${aozora(l.trim())}</h2>` : l.trim() ? `<p>${aozora(l)}</p>` : '<p><br></p>')).join('')
-      out.push({ title: (g.title || `Part ${out.length + 1}`) + (n > 0 ? ` (${n + 1})` : ''), html })
-    }
-  }
-  return out
+  return toChapters(
+    groups
+      .filter((g) => g.lines.some((l) => l.trim()))
+      .map((g) => ({ title: g.title, blocks: g.lines.map((l, j) => (g.title && j === 0 ? `<h2>${aozora(l.trim())}</h2>` : l.trim() ? `<p>${en ? esc(l) : aozora(l)}</p>` : '<p><br></p>')) }))
+  )
 }
 
 // PDF fonts often map kanji to look-alike radical code points (⻑ for 長, ⼈ for 人), which no dictionary knows.

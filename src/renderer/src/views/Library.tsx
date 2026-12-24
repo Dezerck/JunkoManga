@@ -4,11 +4,11 @@ import { ArrowLeft, BookOpen, BookText, FileText, Globe, Loader2, FolderInput, F
 import { api, mediaUrl, thumbUrl } from '../api'
 import { attempt, onAction, useStore } from '../store'
 import { Badge, Button, cx, Dialog, Empty, Field, IconButton, Input, Progress, Select } from '../ui'
-import type { Novel, Series, Volume } from '../../../shared/types'
+import type { Language, Novel, Series, Volume } from '../../../shared/types'
 import type { CoverStyle } from '../../../shared/settings'
-import { BookFace, CollectionStrip, NoMatches, ReadAction, seriesCover, Shelf, ShelfHeader } from '../components/Shelf'
+import { BookFace, CollectionStrip, LanguageSelect, LanguageTag, NoMatches, ReadAction, seriesCover, Shelf, ShelfHeader } from '../components/Shelf'
 import { fraction, initialQuery, shelfItems, type ShelfQuery, type Collection } from '../shelfQuery'
-import { importNovelFile, importNovelFolder, importNovelUrl, NOVEL_FILTERS } from '../novel/import'
+import { importNovelUrl, NOVEL_FILTERS, setNovelLanguage } from '../novel/import'
 
 function useLibrary(): { series: Series[]; reload: () => void } {
   const [series, setSeries] = useState<Series[]>([])
@@ -156,11 +156,12 @@ function count(n: number, unit: string): string {
   return `${n.toLocaleString()} ${unit}${n === 1 ? '' : 's'}`
 }
 
+const languagesOf = (items: { language: Language }[]): Language[] => (['ja', 'en'] as const).filter((l) => items.some((n) => n.language === l))
+
 function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: ShelfQuery) => void }) {
   const scroller = useRef<HTMLDivElement>(null)
   const [novels, setNovels] = useState<Novel[] | null>(null)
   const [linkOpen, setLinkOpen] = useState(false)
-  const [busy, setBusy] = useState<string | null>(null)
   const importFolder = useStore((s) => s.settings.importFolder)
   const covers = useStore((s) => s.settings.novelCovers)
   const openSeries = useStore((s) => s.novelSeries)
@@ -192,18 +193,13 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
     }
     return out
   }, [shown])
-  const run = async (label: string, job: () => Promise<unknown>): Promise<void> => {
-    setBusy(label)
-    await attempt(job)
-    setBusy(null)
-  }
   const pickFile = async (): Promise<void> => {
     const p = await api('dialog.openFile', NOVEL_FILTERS, importFolder)
-    if (p) await run('Importing…', () => importNovelFile(p))
+    if (p) useStore.setState({ novelImport: { path: p, folder: false } })
   }
   const pickFolder = async (): Promise<void> => {
     const p = await api('dialog.openFolder', 'Choose a folder of novel volumes (EPUB, PDF or TXT)', importFolder)
-    if (p) await run('Importing…', () => importNovelFolder(p, setBusy))
+    if (p) useStore.setState({ novelImport: { path: p, folder: true } })
   }
   const remove = async (items: Novel[], name: string): Promise<void> => {
     const what = items.length > 1 ? `the ${items.length} volumes of "${name}"` : `"${name}"`
@@ -231,18 +227,13 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
   return (
     <div className="library-screen" data-library-section="novels">
       <ShelfHeader section="novels" summary={novels ? `${count(novels.length, 'novel')} · ${count(novels.reduce((sum, n) => sum + n.chapterCount, 0), 'chapter')}` : ''} query={query} onChange={setQuery} collections={collections}>
-        {busy && (
-          <span className="flex items-center gap-1.5 text-xs text-muted" role="status">
-            <Loader2 size={13} className="animate-spin" /> {busy}
-          </span>
-        )}
-        <Button variant="ghost" disabled={!!busy} onClick={() => setLinkOpen(true)}>
+        <Button variant="ghost" onClick={() => setLinkOpen(true)}>
           <Globe size={14} /> Import from link
         </Button>
-        <Button disabled={!!busy} onClick={() => void pickFolder()}>
+        <Button onClick={() => void pickFolder()}>
           <FolderInput size={14} /> Import folder
         </Button>
-        <Button variant="primary" disabled={!!busy} onClick={() => void pickFile()}>
+        <Button variant="primary" onClick={() => void pickFile()}>
           <FileText size={14} /> Import EPUB / PDF / TXT
         </Button>
       </ShelfHeader>
@@ -267,7 +258,7 @@ function NovelsView({ query, setQuery }: { query: ShelfQuery; setQuery: (q: Shel
                 return (
                   <div key={'s:' + e.series} className={cx('book group', rising && 'vt-rise')} style={style} data-novel-series={e.series}>
                     <button onClick={open} className="book-open" aria-label={`Open ${e.series}`} title={e.series}>
-                      <BookFace book={{ title: e.series, author: vols[0].author, cover: cover ? mediaUrl(cover) : null, progress, info: count(e.items.length, 'volume') }} />
+                      <BookFace book={{ title: e.series, author: vols[0].author, cover: cover ? mediaUrl(cover) : null, progress, info: count(e.items.length, 'volume'), languages: languagesOf(e.items) }} />
                     </button>
                     {covers.layout === 'detailed' && last.lastReadAt && <ReadAction title={last.title} resume onClick={() => read(last)} />}
                     <IconButton label={`Remove ${e.series}`} className="book-remove" onClick={() => void remove(e.items, e.series)}>
@@ -291,7 +282,7 @@ function NovelCard({ n, style, rising, detailed, read, remove, label }: { n: Nov
   return (
     <div className={cx('book group', rising && 'vt-rise')} style={style} data-novel-card={n.id}>
       <button onClick={() => read(n)} className="book-open" aria-label={`Read ${n.title}`} title={n.title}>
-        <BookFace book={{ ...n, cover: n.cover ? mediaUrl(n.cover) : null, progress: fraction(n), info }} />
+        <BookFace book={{ ...n, cover: n.cover ? mediaUrl(n.cover) : null, progress: fraction(n), info, languages: [n.language] }} />
       </button>
       {detailed && <ReadAction title={n.title} resume={!!n.lastReadAt} onClick={() => read(n)} />}
       <IconButton label={`Remove ${n.title}`} className="book-remove" onClick={() => void remove([n], n.title)}>
@@ -349,6 +340,9 @@ function NovelSeries({ name, vols, others, collections, reload, rename, read, re
 function NovelSeriesEditor({ name, vols, others, collections, reload, rename, remove, onDone }: { name: string; vols: Novel[]; others: string[]; collections: Collection[]; reload: () => void; rename: (from: string, to: string, message: string) => Promise<boolean>; remove: (items: Novel[], name: string) => Promise<void>; onDone: () => void }) {
   const [title, setTitle] = useState(name)
   const [author, setAuthor] = useState(vols[0]?.author ?? '')
+  const languages = languagesOf(vols)
+  const [language, setLanguage] = useState<Language | ''>(languages.length === 1 ? languages[0] : '')
+  const [saving, setSaving] = useState(false)
   const [mergeTarget, setMergeTarget] = useState('')
   const [newCol, setNewCol] = useState('')
   const [cols, setCols] = useState(collections)
@@ -364,6 +358,16 @@ function NovelSeriesEditor({ name, vols, others, collections, reload, rename, re
     if (!to) return
     if (to !== name && !(await renameTo(to, 'Saved'))) return
     if (author.trim() !== (vols[0]?.author ?? '') && !(await attempt(() => api('novels.setSeriesAuthor', to, author.trim() || null).then(() => true), to === name ? 'Saved' : undefined))) return
+    const wrong = vols.filter((n) => language && n.language !== language)
+    if (wrong.length) {
+      setSaving(true)
+      const ok = await attempt(async () => {
+        for (const n of wrong) await setNovelLanguage(n, language as Language)
+        return true
+      }, 'Language changed')
+      setSaving(false)
+      if (!ok) return changed()
+    }
     changed()
     onDone()
   }
@@ -374,6 +378,9 @@ function NovelSeriesEditor({ name, vols, others, collections, reload, rename, re
       </Field>
       <Field label="Author">
         <Input className="jp" value={author} onChange={(e) => setAuthor(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void save()} />
+      </Field>
+      <Field label="Language" hint="Changing it reads PDF and TXT volumes again from their files.">
+        <LanguageSelect mixed={languages.length > 1} className="block w-40" value={language} onChange={setLanguage} />
       </Field>
       {!!others.length && (
         <Field label="Merge into existing series">
@@ -446,8 +453,8 @@ function NovelSeriesEditor({ name, vols, others, collections, reload, rename, re
         <Button variant="danger" onClick={() => void remove(vols, name)}>
           <Trash2 size={14} /> Remove from library
         </Button>
-        <Button variant="primary" disabled={!title.trim()} onClick={() => void save()}>
-          Save
+        <Button variant="primary" disabled={!title.trim() || saving} onClick={() => void save()}>
+          {saving && <Loader2 size={14} className="animate-spin" />} Save
         </Button>
       </div>
     </div>
@@ -456,13 +463,14 @@ function NovelSeriesEditor({ name, vols, others, collections, reload, rename, re
 
 function ImportLinkDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [url, setUrl] = useState('')
+  const [language, setLanguage] = useState<Language>('ja')
   const [status, setStatus] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const go = async (): Promise<void> => {
     setErr(null)
     setStatus('Connecting…')
     try {
-      await importNovelUrl(url.trim(), setStatus)
+      await importNovelUrl(url.trim(), language, setStatus)
       setUrl('')
       onClose()
     } catch (e) {
@@ -491,6 +499,9 @@ function ImportLinkDialog({ open, onClose }: { open: boolean; onClose: () => voi
       <div className="space-y-3">
         <Field label="Link to the novel" hint="A Syosetu contents page or episode, or any page with a story on it.">
           <Input autoFocus placeholder="https://ncode.syosetu.com/n2267be/" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && valid && !status && void go()} />
+        </Field>
+        <Field label="Language">
+          <LanguageSelect className="block w-40" value={language} onChange={setLanguage} />
         </Field>
         <p className="text-xs leading-relaxed text-muted">
           Syosetu novels import their full contents list; each episode downloads the first time you open it, then stays offline. Other sites are read with a best guess at where the story is, so the text may come out oddly formatted or include extra bits of the page.
@@ -663,7 +674,7 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
               </button>
               <div className="volume-label">
               <div className="flex items-center justify-between">
-                <span className="text-[13px] font-medium">Vol. {v.number ?? '—'}</span>
+                <span className="text-[13px] font-medium"><LanguageTag language={v.language} />Vol. {v.number ?? '—'}</span>
                 <IconButton label="Edit volume" className="h-6 w-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={() => setEditVol(v)}>
                   <Pencil size={12} />
                 </IconButton>
@@ -675,7 +686,7 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
                     className="text-warn hover:underline"
                     onClick={async () => {
                       const p = await api('dialog.openFolder', 'Locate this volume folder')
-                      if (p && (await attempt(() => api('library.relocateVolume', v.id, p), 'Volume relocated')) !== undefined) loadVols()
+                      if (p && await attempt(() => api('library.relocateVolume', v.id, p).then(() => true), 'Volume relocated')) loadVols()
                     }}
                   >
                     Missing — relocate…
@@ -692,7 +703,7 @@ function SeriesDetail({ id, allSeries, collections, reload, onImport }: { id: nu
         </div>
       </div>
       <Dialog open={edit} onClose={() => setEdit(false)} title="Edit series">
-        <SeriesEditor series={series} allSeries={allSeries} collections={collections} onDone={() => (setEdit(false), reload())} />
+        <SeriesEditor series={series} allSeries={allSeries} collections={collections} onDone={() => (setEdit(false), loadVols(), reload())} />
       </Dialog>
       <Dialog open={!!editVol} onClose={() => setEditVol(null)} title="Edit volume">
         {editVol && <VolumeEditor vol={editVol} onDone={() => (setEditVol(null), loadVols(), reload())} />}
@@ -705,6 +716,7 @@ function SeriesEditor({ series, allSeries, collections, onDone }: { series: Seri
   const [mergeTarget, setMergeTarget] = useState('')
   const [title, setTitle] = useState(series.title)
   const [author, setAuthor] = useState(series.author ?? '')
+  const [language, setLanguage] = useState<Language | ''>(series.languages.length === 1 ? series.languages[0] : '')
   const [newCol, setNewCol] = useState('')
   const [cols, setCols] = useState(collections)
   const refreshCols = async (): Promise<void> => setCols(await api('library.collections'))
@@ -715,6 +727,9 @@ function SeriesEditor({ series, allSeries, collections, onDone }: { series: Seri
       </Field>
       <Field label="Author">
         <Input className="jp" value={author} onChange={(e) => setAuthor(e.target.value)} />
+      </Field>
+      <Field label="Language">
+        <LanguageSelect mixed={series.languages.length > 1} className="block w-40" value={language} onChange={setLanguage} />
       </Field>
       {allSeries.length > 1 && (
         <Field label="Merge into existing series">
@@ -794,7 +809,7 @@ function SeriesEditor({ series, allSeries, collections, onDone }: { series: Seri
         >
           <Trash2 size={14} /> Remove from library
         </Button>
-        <Button variant="primary" onClick={async () => (await attempt(() => api('library.updateSeries', series.id, { title, author: author || null }), 'Saved')) !== undefined && onDone()}>
+        <Button variant="primary" onClick={async () => (await attempt(() => api('library.updateSeries', series.id, { title, author: author || null, ...(language && { language }) }).then(() => true), 'Saved')) && onDone()}>
           Save
         </Button>
       </div>
@@ -840,7 +855,7 @@ function VolumeEditor({ vol, onDone }: { vol: Volume; onDone: () => void }) {
           onClick={async () => {
             const n = num.trim() === '' ? null : Number(num)
             if (n != null && Number.isNaN(n)) return useStore.getState().toast('error', 'Volume number must be a number')
-            if ((await attempt(() => api('library.updateVolume', vol.id, { title, number: n }), 'Saved')) !== undefined) onDone()
+            if (await attempt(() => api('library.updateVolume', vol.id, { title, number: n }).then(() => true), 'Saved')) onDone()
           }}
         >
           Save

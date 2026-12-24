@@ -101,6 +101,12 @@ const MIGRATIONS: string[] = [
     kind TEXT NOT NULL, value TEXT NOT NULL, reading TEXT NOT NULL DEFAULT '', romaji TEXT NOT NULL DEFAULT '',
     volume_id INTEGER, page_idx INTEGER, created_at INTEGER NOT NULL);
   CREATE INDEX ix_character_facts ON character_facts(character_id);
+  `,
+  // Language of each volume and novel. Novels already here count as English when most of their chapters have no Japanese characters.
+  `
+  ALTER TABLE volumes ADD COLUMN language TEXT NOT NULL DEFAULT 'ja';
+  ALTER TABLE novels ADD COLUMN language TEXT NOT NULL DEFAULT 'ja';
+  UPDATE novels SET language = 'en' WHERE (SELECT avg(html GLOB '*[ぁ-鿿]*') FROM novel_chapters c WHERE c.novel_id = novels.id AND html IS NOT NULL) < 0.5;
   `
 ]
 

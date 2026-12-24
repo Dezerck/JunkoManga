@@ -2,7 +2,7 @@ import { BookOpen, GalleryHorizontal, LayoutGrid, List, Play, Search, Star, X } 
 import type { CSSProperties, ReactNode } from 'react'
 import { IconButton, Input, Select } from '../ui'
 import type { CoverStyle } from '../../../shared/settings'
-import type { Series } from '../../../shared/types'
+import type { Language, Series } from '../../../shared/types'
 import type { ShelfQuery, Collection } from '../shelfQuery'
 import { useStore } from '../store'
 import { mediaUrl, thumbUrl } from '../api'
@@ -86,7 +86,21 @@ function Binding({ title }: { title: string }) {
   )
 }
 
-export type Book = { title: string; author?: string | null; cover: string | null; info: string; progress: number; source?: string; favorite?: boolean }
+export function LanguageTag({ language }: { language: Language }) {
+  return <span className="lang-tag" title={language === 'en' ? 'English' : 'Japanese'}>{language === 'en' ? 'EN' : 'JP'}</span>
+}
+
+export function LanguageSelect({ value, onChange, mixed, className }: { value: Language | ''; onChange: (l: Language) => void; mixed?: boolean; className?: string }) {
+  return (
+    <Select aria-label="Language" className={className} value={value} onChange={(e) => e.target.value && onChange(e.target.value as Language)}>
+      {mixed && <option value="">Mixed</option>}
+      <option value="ja">Japanese</option>
+      <option value="en">English</option>
+    </Select>
+  )
+}
+
+export type Book = { languages?: Language[];  title: string; author?: string | null; cover: string | null; info: string; progress: number; source?: string; favorite?: boolean }
 export function BookFace({ book }: { book: Book }) {
   return (
     <>
@@ -98,7 +112,7 @@ export function BookFace({ book }: { book: Book }) {
       <div className="book-caption">
         <div className="book-title jp"><span data-vt="title">{book.title}</span></div>
         {book.author && <div className="book-author jp truncate">{book.author}</div>}
-        <div className="book-meta">{book.info}</div>
+        <div className="book-meta">{book.languages?.map((l) => <LanguageTag key={l} language={l} />)}{book.info}</div>
         <div className="read-track"><div style={{ width: Math.min(100, book.progress * 100) + '%' }} /></div>
       </div>
     </>
